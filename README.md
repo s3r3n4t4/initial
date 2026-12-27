@@ -1,12 +1,12 @@
 # Initial
 
-[![Versión](https://img.shields.io/badge/versi%C3%B3n-0.5.1-2448ff?style=for-the-badge&logo=github)](https://github.com/s3r3n4t4/initial/releases/latest)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge)](https://github.com/s3r3n4t4/initial/releases/latest)
-[![Licencia MIT](https://img.shields.io/badge/licencia-MIT-3DA639?style=for-the-badge)](LICENSE)
+[![Versión](assets/etiquetas/version.svg)](https://github.com/s3r3n4t4/initial/releases/latest)
+[![Windows x64](assets/etiquetas/windows.svg)](https://github.com/s3r3n4t4/initial/releases/latest)
+[![Licencia MIT](assets/etiquetas/licencia.svg)](LICENSE)
 
-[![Hecha con Rust](https://img.shields.io/badge/hecha%20con-Rust-B7410E?logo=rust)](https://www.rust-lang.org/)
-[![Sin cuentas ni telemetría](https://img.shields.io/badge/sin-cuentas%20%C2%B7%20telemetr%C3%ADa-6E5494)](ALCANCE.md#privacidad-y-seguridad)
-[![Sin Electron ni .NET](https://img.shields.io/badge/sin-Electron%20%C2%B7%20.NET-6E5494)](Cargo.toml)
+[![Hecha con Rust](assets/etiquetas/rust.svg)](https://www.rust-lang.org/)
+[![Sin cuentas ni telemetría](assets/etiquetas/sin-telemetria.svg)](ALCANCE.md#privacidad-y-seguridad)
+[![Sin Electron ni .NET](assets/etiquetas/sin-electron.svg)](Cargo.toml)
 
 Abre tus programas en su lugar y ordena tus accesorios en Windows. Todo se queda en tu PC.
 
