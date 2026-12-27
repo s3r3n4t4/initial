@@ -1,13 +1,13 @@
 # Initial
 
-Control local de cómo arranca tu PC: qué programas abren y dónde (Setup), y qué accesorios se usan primero (Accesories).
+Control local de cómo arranca tu PC: qué programas abren y dónde (Setup), y qué accesorios se usan primero (Accesorios).
 El alcance y los límites están en [ALCANCE.md](ALCANCE.md).
 
 ## Probarla
 
 1. Copia `dist/Initial.exe` a una carpeta fija y ábrelo. No necesita instalación ni permisos de administrador.
 2. La primera vez no cambia nada: tu dispositivo actual sigue en uso y tus teclados y mouse actuales se dan por conocidos.
-3. Al cerrar la ventana sigue activa en la bandeja. Para cerrarla por completo: Ajustes, "Cerrar Initial", o clic derecho en el ícono, Salir.
+3. Al cerrar la ventana sigue activa en la bandeja. Para cerrarla por completo: Configuración, "Cerrar Initial", o clic derecho en el ícono, Salir.
 
 En otra PC, Windows puede mostrar "Windows protegió su PC", porque el ejecutable no tiene firma digital.
 Para confirmar que es el mismo archivo, compara su huella con la de `dist/SHA256.txt`:
@@ -26,28 +26,30 @@ Si usaste Accesories Gateway, Initial trae tus listas, perfiles e historial la p
 
 Si abres una descarga de la misma versión que ya tienes, Initial te lo dice y abre la que ya tenías.
 
-La app no revisa sola si hay una versión nueva, porque no se conecta a internet. En Ajustes, "Ver versiones" abre la página de descargas en tu navegador.
+La app no revisa sola si hay una versión nueva, porque no se conecta a internet. En Configuración, "Ver versiones" abre la página de descargas en tu navegador.
 
 ## Acomodar tus programas
 
-1. En Setup, elige "Usar lo que tengo abierto" o "Agregar programa".
+1. En Setup inicial, elige "Usar lo que tengo abierto" o "Agregar programa".
 2. Arrastra cada ventana a su lugar y ajusta su tamaño desde las orillas. Con el teclado: flechas para moverla y Supr para quitarla.
-3. El botón de controles de cada fila abre sus ajustes. En navegadores con varias cuentas, como Chrome, ahí eliges con cuál abre cada ventana. El bote de basura la elimina del acomodo, sin desinstalar el programa.
+3. El botón de controles de cada fila abre sus ajustes. En navegadores con varias cuentas, como Chrome, ahí eliges con cuál abre cada ventana. El bote de basura la elimina del setup, sin desinstalar el programa.
 4. "Probar ahora" lo aplica sin reiniciar.
-5. Enciende "Abrir al iniciar". También activa "Iniciar con Windows", que hace falta para esto.
+5. En Configuración, enciende "Activar setup inicial". También activa "Iniciar con Windows", que hace falta para esto.
 
-Puedes tener hasta 3 acomodos. "Nuevo acomodo" crea otro, el lápiz le cambia el nombre y "Activar" lo pone en uso: si hay otras ventanas abiertas, primero pregunta si las cierra o las deja. "Cerrar lo abierto" pide a cada programa que se cierre, como con su botón X, así que guarda antes tu trabajo.
+Puedes tener hasta 3 setups. "Nuevo setup" crea otro, el lápiz le cambia el nombre y "Activar" lo pone en uso: si hay otras ventanas abiertas, primero pregunta si las cierra o las deja. "Cerrar lo abierto" pide a cada programa que se cierre, como con su botón X, así que guarda antes tu trabajo.
 
 ## Idioma
 
-En Ajustes, "Idioma". Al instalarla usa el de Windows; si vienes de una versión anterior, sigue en español hasta que lo cambies.
+En Configuración, "Idioma". Al instalarla usa el de Windows; si vienes de una versión anterior, sigue en español hasta que lo cambies.
 
 ## Los dos interruptores
 
-Abajo a la izquierda, cada tab tiene el suyo:
+Son lo primero en Configuración:
 
-- **Setup, "Abrir al iniciar"**: abre y acomoda tus programas al entrar a tu sesión.
-- **Accesories, "Prioridad automática"**: aplica tu orden, volumen y perfiles. Apagada, la app no cambia nada: el mouse y el teclado regresan a como los tenía Windows, y el audio y la pantalla principal se quedan como están hasta que tú o Windows los cambien.
+- **"Activar setup inicial"**: abre y acomoda tus programas al entrar a tu sesión.
+- **"Activar accesorios"**: aplica tu orden, volumen y perfiles. Apagado, la app no cambia nada: el mouse y el teclado regresan a como los tenía Windows, y el audio y la pantalla principal se quedan como están hasta que tú o Windows los cambien.
+
+Si uno está apagado, las secciones que dependen de él lo dicen y te llevan a Configuración. Cámaras, Monitoreo y Drivers funcionan igual.
 
 ## Dispositivos anteriores
 
@@ -57,25 +59,25 @@ Al abrir uno que no esté conectado, "Desconectar del OS" lo quita de Windows y 
 
 ## Desinstalar
 
-En Ajustes, Desinstalar app. Pide confirmación y luego borra la configuración y el historial, quita el inicio con Windows, quita el bloqueo de micrófonos y elimina el ejecutable. Si copiaste el ejecutable a otra carpeta, esa copia no se borra.
+En Configuración, Desinstalar app. Pide confirmación y luego borra la configuración y el historial, quita el inicio con Windows, quita el bloqueo de micrófonos y elimina el ejecutable. Si copiaste el ejecutable a otra carpeta, esa copia no se borra.
 
 ## Dónde guarda sus datos
 
 `%LOCALAPPDATA%\Initial`. Las versiones de prueba usaban `%APPDATA%`; la app mueve esos archivos la primera vez que abre.
 
-- `config.json`: tus acomodos de programas, tu idioma, tus listas y perfiles. De una cuenta de Chrome solo guarda la carpeta de su perfil y su nombre, o su correo si dos se llaman igual.
+- `config.json`: tus setups, tu idioma, tus listas y perfiles. De una cuenta de Chrome solo guarda la carpeta de su perfil y su nombre, o su correo si dos se llaman igual.
 - `config.seal`: copia cifrada por Windows para tu usuario. Sirve para detectar cambios ajenos.
 - `events.json`: historial de avisos.
 - `fallas.txt`: solo si la app falló, con el lugar del código donde pasó.
 - `programa.txt`: la carpeta donde está la app, para que una versión nueva sepa cuál reemplazar.
-- `licencias.txt`: solo si abriste las licencias desde Ajustes.
+- `licencias.txt`: solo si abriste las licencias desde Configuración.
 - Archivos `.bak`: copia de uno que no se pudo leer.
 
 La copia cifrada no funciona en otra PC. Si copias la carpeta, la app te avisará y podrás aceptar esa configuración.
 
 ## Soporte
 
-En Ajustes, "Escribir en X" abre una publicación nueva que menciona a @salazarparis. Es pública: no pongas datos personales. La app no envía nada.
+En Configuración, "Escribir en X" abre una publicación nueva que menciona a @salazarparis. Es pública: no pongas datos personales. La app no envía nada.
 
 ## Compilar
 
@@ -102,7 +104,7 @@ $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=pc"; cargo build --releas
 ```
 
 3. Comprueba que tu nombre de usuario no aparezca en el ejecutable y anota su huella en `dist/SHA256.txt`.
-4. En https://github.com/s3r3n4t4/initial, crea una versión (Release) con ese número y sube `Initial.exe` y `SHA256.txt`. Agrega también la versión y sus funciones a `README.md`. "Ver versiones", en Ajustes, abre la más reciente; la dirección está en `RELEASES`, en `src/win/shell.rs`.
+4. En https://github.com/s3r3n4t4/initial, crea una versión (Release) con ese número y sube `Initial.exe` y `SHA256.txt`. Agrega también la versión y sus funciones a `README.md`. "Ver versiones", en Configuración, abre la más reciente; la dirección está en `RELEASES`, en `src/win/shell.rs`.
 
 ## Código
 
@@ -111,7 +113,7 @@ $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=pc"; cargo build --releas
 - `src/makers.rs`: lista fija de páginas de fabricantes, con pruebas.
 - `src/crash.rs`: anota las fallas en esta PC.
 - `src/browser.rs`: cuentas de los navegadores, con pruebas.
-- `src/setup.rs`: geometría del acomodo y a qué programa pertenece cada ventana, con pruebas.
+- `src/setup.rs`: geometría de cada setup y a qué programa pertenece cada ventana, con pruebas.
 - `src/runner.rs`: abre los programas y los lleva a su lugar.
 - `src/engine.rs`: hilo que detecta, aplica y vigila.
 - `src/config.rs`: configuración y copia sellada.
@@ -121,4 +123,4 @@ $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=pc"; cargo build --releas
 
 El código de Initial usa la licencia MIT, incluida en `LICENSE`.
 
-La tipografía Geist usa la licencia SIL OFL, incluida en `assets/Geist-OFL.txt`. Las de todo lo demás están en `assets/licencias.txt` y dentro de la app, en Ajustes.
+La tipografía Geist usa la licencia SIL OFL, incluida en `assets/Geist-OFL.txt`. Las de todo lo demás están en `assets/licencias.txt` y dentro de la app, en Configuración.

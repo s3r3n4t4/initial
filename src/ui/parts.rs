@@ -108,32 +108,61 @@ pub fn logo(p: &Painter, at: Pos2, size: f32) {
     part(104.0, 24.0, 12.0, Color32::from_rgb(0x5b, 0x76, 0xff));
 }
 
-/// Barra gruesa y siempre a la vista cuando hay más contenido, con su carril.
-/// El carril toma el color de fondo de los campos: dentro del contenido hay que regresarlo a blanco.
-pub fn scroll_style(ui: &mut Ui) {
-    show_scroll(ui.style_mut());
+/// Lo último que se movió una barra de scroll.
+#[derive(Clone, Copy)]
+struct Moved {
+    offset: f32,
+    at: f64,
+    pass: u64,
 }
 
-fn show_scroll(s: &mut Style) {
+/// Cuánto se queda la barra después de moverse y cuánto tarda en irse, en segundos.
+const BAR_STAYS: f32 = 1.0;
+const BAR_FADES: f32 = 0.3;
+
+/// Contenido con una barra gruesa y su carril, que se ve al abrirlo, mientras se mueve y al
+/// acercarle el mouse. Quieta, desaparece.
+/// El carril toma el color de fondo de los campos: dentro del contenido hay que regresarlo a blanco.
+pub fn scrolling<R>(ui: &mut Ui, name: impl std::hash::Hash + std::fmt::Debug, show: impl FnOnce(&mut Ui) -> scroll_area::ScrollAreaOutput<R>) -> R {
+    let id = Id::unique(("barra", name));
+    let (now, pass) = (ui.input(|i| i.time), ui.ctx().cumulative_pass_nr());
+    let before = ui.data(|d| d.get_temp::<Moved>(id));
+    let at = before.filter(|m| pass <= m.pass + 1).map_or(now, |m| m.at);
+    let idle = (now - at) as f32;
+    let seen = 1.0 - ((idle - BAR_STAYS) / BAR_FADES).clamp(0.0, 1.0);
+    show_scroll(ui.style_mut(), seen);
+    let out = show(ui);
+    let offset = out.state.clamped_offset().y;
+    let moved = before.is_some_and(|m| m.offset != offset);
+    if moved || seen > 0.0 {
+        let wait = if moved { 0.0 } else { (BAR_STAYS - idle).max(0.0) };
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(wait));
+    }
+    ui.data_mut(|d| d.insert_temp(id, Moved { offset, at: if moved { now } else { at }, pass }));
+    out.inner
+}
+
+/// `seen`: qué tan visible está mientras nadie la toca, de 0 a 1.
+fn show_scroll(s: &mut Style, seen: f32) {
     s.spacing.scroll = style::ScrollStyle {
         bar_width: 12.0,
         floating_width: 10.0,
         bar_outer_margin: 4.0,
         handle_min_length: 48.0,
-        dormant_background_opacity: 1.0,
-        active_background_opacity: 1.0,
+        dormant_background_opacity: seen,
+        active_background_opacity: seen,
         interact_background_opacity: 1.0,
-        dormant_handle_opacity: 0.5,
-        active_handle_opacity: 0.5,
+        dormant_handle_opacity: 0.5 * seen,
+        active_handle_opacity: 0.5 * seen,
         interact_handle_opacity: 0.8,
         ..style::ScrollStyle::floating()
     };
     s.visuals.extreme_bg_color = LINE;
 }
 
-/// Lista desplegable larga: con la misma barra a la vista, a un lado del texto.
+/// Lista desplegable larga: con la misma barra a un lado del texto, a la vista mientras está abierta.
 pub fn long_menu(s: &mut Style) {
-    show_scroll(s);
+    show_scroll(s, 1.0);
     s.spacing.scroll.floating_allocated_width = 18.0;
 }
 
@@ -162,8 +191,48 @@ pub fn tabs(ui: &mut Ui, names: &[&str], on: usize, high: f32, width: f32) -> Op
 
 /// Botón de sección en la barra lateral.
 pub fn side_item(ui: &mut Ui, label: &str, on: bool, badge: usize) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let (rect, r) = side_row(ui, label, on, 15.0, 20.0, badge);
     r.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, label));
+    focus_ring(ui, &r, rect, 8);
+    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// Sección que está dentro de un grupo. La línea de la izquierda las une con su título.
+pub fn side_child(ui: &mut Ui, label: &str, on: bool, badge: usize) -> bool {
+    let gap = ui.spacing().item_spacing.y;
+    let from = ui.cursor().min + vec2(18.0, 0.0);
+    ui.painter().vline(from.x, from.y..=from.y + SIDE_ROW + gap, Stroke::new(1.0, LINE));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(24.0);
+        let (rect, r) = side_row(ui, label, on, 14.0, 20.0, badge);
+        r.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, label));
+        focus_ring(ui, &r, rect, 8);
+        r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    })
+    .inner
+}
+
+/// Título de un grupo que se abre y se cierra. `open` va de 0 a 1 mientras se mueve.
+pub fn side_group(ui: &mut Ui, label: &str, on: bool, open: f32, badge: usize) -> bool {
+    let (rect, r) = side_row(ui, label, on, 15.0, 44.0, badge);
+    // Como encendido o apagado: con "desplegado", un lector de pantalla no podría presionarlo.
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, open > 0.5, label));
+    // La punta mira a la derecha cerrado y hacia abajo abierto.
+    let c = rect.right_center() - vec2(20.0, 0.0);
+    let turn = emath::Rot2::from_angle(open * std::f32::consts::FRAC_PI_2);
+    let tip = [vec2(-2.2, -4.4), vec2(2.2, 0.0), vec2(-2.2, 4.4)].map(|v| c + turn * v);
+    let ink = if on { BG } else if r.hovered() { INK } else { MUTED };
+    ui.painter().add(Shape::line(tip.to_vec(), Stroke::new(1.7, ink)));
+    focus_ring(ui, &r, rect, 8);
+    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+const SIDE_ROW: f32 = 36.0;
+
+/// Fondo, nombre y avisos de un renglón del menú. `end`: a qué distancia de la orilla van los avisos.
+fn side_row(ui: &mut Ui, label: &str, on: bool, size: f32, end: f32, badge: usize) -> (Rect, Response) {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), SIDE_ROW), Sense::click());
     let p = ui.painter();
     let (bg, ink) = match (on, r.hovered()) {
         (true, _) => (INK, BG),
@@ -171,17 +240,17 @@ pub fn side_item(ui: &mut Ui, label: &str, on: bool, badge: usize) -> bool {
         _ => (Color32::TRANSPARENT, MUTED),
     };
     p.rect_filled(rect, 8, bg);
-    p.text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, label, font(W::Medium, 15.0), ink);
+    let g = line(p, label, font(W::Medium, size), ink, 0.0, rect.width() - 14.0 - if badge > 0 { end + 14.0 } else { 6.0 });
+    put(p, rect.left_center() + vec2(14.0, -g.size().y / 2.0), g);
     if badge > 0 {
-        let c = rect.right_center() - vec2(20.0, 0.0);
+        let c = rect.right_center() - vec2(end, 0.0);
         p.circle_filled(c, 10.0, ACCENT);
         p.text(c, Align2::CENTER_CENTER, badge.to_string(), font(W::Semi, 12.0), BG);
     }
-    focus_ring(ui, &r, rect, 8);
-    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    (rect, r)
 }
 
-/// Fila de Ajustes: título, explicación y espacio a la derecha para su control.
+/// Fila de Configuración: título, explicación y espacio a la derecha para su control.
 pub fn setting_row(ui: &mut Ui, title: &str, help: &str, side: f32, sense: Sense) -> (Rect, Response) {
     let w = ui.available_width();
     let h = ui.painter().layout(help.into(), font(W::Regular, 14.0), MUTED, w - side);
@@ -221,20 +290,38 @@ pub fn switch(ui: &mut Ui, title: &str, help: &str, on: bool) -> bool {
     r.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
-/// Interruptor de la barra lateral.
-pub fn side_switch(ui: &mut Ui, title: &str, help: &str, on: bool) -> bool {
-    let w = ui.available_width();
-    let h = ui.painter().layout(help.into(), font(W::Regular, 13.0), MUTED, w - 28.0);
-    let (rect, r) = ui.allocate_exact_size(vec2(w, 40.0 + h.size().y), Sense::click());
-    r.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, title));
-    let p = ui.painter();
-    let left = rect.left() + 14.0;
-    p.text(pos2(left, rect.top() + 14.0), Align2::LEFT_CENTER, title, font(W::Medium, 14.0), INK);
-    p.galley(pos2(left, rect.top() + 32.0), h, MUTED);
-    let t = Rect::from_center_size(pos2(rect.right() - 28.0, rect.top() + 14.0), vec2(36.0, 22.0));
-    knob(ui, t, r.id, on);
-    focus_ring(ui, &r, t, 11);
-    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+/// Dos decisiones lado a lado, cada una en una tarjeta grande que se presiona completa:
+/// nombre, explicación y si está encendida. Las letras son las de `setting_row`: lo que resalta
+/// es el recuadro. Devuelve si se presionó cada una.
+pub fn big_switches(ui: &mut Ui, all: [(&str, &str, bool); 2]) -> [bool; 2] {
+    const PAD: f32 = 20.0;
+    const GAP: f32 = 16.0;
+    let wide = (ui.available_width() - GAP) / 2.0;
+    let help = all.map(|a| ui.painter().layout(a.1.into(), font(W::Regular, 14.0), MUTED, wide - PAD * 2.0));
+    // Del mismo alto, aunque una explicación sea más larga.
+    let high = PAD * 2.0 + 26.0 + 8.0 + help.iter().map(|h| h.size().y).fold(0.0, f32::max) + 14.0 + 18.0;
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
+    let mut hit = [false; 2];
+    for (i, ((title, _, on), help)) in all.into_iter().zip(help).enumerate() {
+        let rect = Rect::from_min_size(area.min + vec2((wide + GAP) * i as f32, 0.0), vec2(wide, high));
+        let r = ui.interact(rect, ui.scope_id().with(("decision", i)), Sense::click());
+        r.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, title));
+        let p = ui.painter();
+        let border = if on { Stroke::new(2.0, ACCENT) } else { Stroke::new(1.0, if r.hovered() { INK } else { LINE }) };
+        p.rect(rect, 12, if r.hovered() { SURFACE } else { BG }, border, StrokeKind::Inside);
+        let at = rect.min + Vec2::splat(PAD);
+        let name = line(p, title, font(W::Semi, 17.0), INK, 0.0, wide - PAD * 2.0 - 56.0);
+        put(p, pos2(at.x, at.y + 13.0 - name.size().y / 2.0), name);
+        put(p, at + vec2(0.0, 34.0), help);
+        let c = pos2(at.x, rect.bottom() - PAD - 9.0);
+        let (state, ink) = if on { (t!("Activado"), ACCENT) } else { (t!("Apagado"), MUTED) };
+        p.circle_filled(c + vec2(3.5, 0.0), 3.5, ink);
+        p.text(c + vec2(14.0, 0.0), Align2::LEFT_CENTER, state, font(W::Medium, 14.0), ink);
+        knob(ui, Rect::from_center_size(pos2(rect.right() - PAD - 22.0, at.y + 13.0), vec2(44.0, 26.0)), r.id, on);
+        focus_ring(ui, &r, rect, 12);
+        hit[i] = r.on_hover_cursor(CursorIcon::PointingHand).clicked();
+    }
+    hit
 }
 
 fn knob(ui: &Ui, t: Rect, id: Id, on: bool) {

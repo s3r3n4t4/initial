@@ -210,7 +210,7 @@ impl Setup {
         if !l.name.is_empty() {
             return l.name.clone();
         }
-        t!("Acomodo {0}", l.id + 1)
+        t!("Setup {0}", l.id + 1)
     }
     /// Agrega uno sin activarlo. `false` si ya no caben.
     pub fn add(&mut self, name: &str, apps: Vec<StartApp>) -> bool {
@@ -231,7 +231,7 @@ impl Setup {
     pub fn remove(&mut self, id: u32) {
         self.others.retain(|l| l.id != id);
     }
-    /// Corrige lo que solo puede venir de un archivo escrito por fuera.
+    /// Corrige lo que viene de un archivo escrito por fuera y los nombres automáticos de la 0.4.0.
     pub fn tidy(&mut self) {
         self.others.truncate(LAYOUTS - 1);
         let mut ids: Vec<u32> = self.layouts().iter().map(|l| l.id).collect();
@@ -245,6 +245,10 @@ impl Setup {
         }
         for l in self.layouts_mut() {
             l.name = l.name.trim().chars().take(LAYOUT_NAME).collect();
+            // El nombre que ponía la 0.4.0 en cada idioma, guardado sin cambiarlo.
+            if ["Acomodo", "Layout", "布局", "Disposition"].iter().any(|old| l.name == format!("{old} {}", l.id + 1)) {
+                l.name.clear();
+            }
         }
     }
 }
@@ -637,9 +641,9 @@ mod tests {
     fn there_is_always_one_active_layout_and_three_at_most() {
         let names = |s: &Setup| s.layouts().iter().map(|l| s.name(l)).collect::<Vec<_>>();
         let mut s = Setup::default();
-        assert_eq!((names(&s), s.active.id), (vec!["Acomodo 1".to_string()], 0));
+        assert_eq!((names(&s), s.active.id), (vec!["Setup 1".to_string()], 0));
         assert!(s.add(" Trabajo ", vec![]) && s.add(&"x".repeat(60), vec![]) && !s.add("otro", vec![]));
-        assert_eq!(names(&s), ["Acomodo 1".to_string(), "Trabajo".into(), "x".repeat(LAYOUT_NAME)]);
+        assert_eq!(names(&s), ["Setup 1".to_string(), "Trabajo".into(), "x".repeat(LAYOUT_NAME)]);
         assert!(s.activate(1) && !s.activate(1) && !s.activate(9));
         // Activar otro no cambia el orden, y el anterior sigue guardado.
         assert_eq!((s.active.name.as_str(), s.others.len(), names(&s)[1].as_str()), ("Trabajo", 2, "Trabajo"));
@@ -653,16 +657,35 @@ mod tests {
     }
 
     #[test]
+    fn the_old_standard_name_becomes_the_new_one() {
+        let mut s = Setup::default();
+        s.active.name = "Acomodo 1".into();
+        assert!(s.add("Acomodo de casa", vec![]) && s.add("Acomodo 3", vec![]));
+        s.tidy();
+        let names = |s: &Setup| s.layouts().iter().map(|l| s.name(l)).collect::<Vec<_>>();
+        assert_eq!(names(&s), ["Setup 1", "Acomodo de casa", "Setup 3"]);
+        // En los otros idiomas también, pero solo con su propio número.
+        for (i, old) in ["Layout 1", "布局 2", "Disposition 3"].into_iter().enumerate() {
+            s.layout_mut(i as u32).unwrap().name = old.into();
+        }
+        s.tidy();
+        assert_eq!(names(&s), ["Setup 1", "Setup 2", "Setup 3"]);
+        s.active.name = "Layout 2".into();
+        s.tidy();
+        assert_eq!(names(&s)[0], "Layout 2");
+    }
+
+    #[test]
     fn an_unnamed_layout_keeps_its_number_when_another_is_removed() {
         let mut s = Setup::default();
         assert!(s.add("", vec![]) && s.add("", vec![]));
         assert!(s.activate(2));
         s.remove(0);
         let names = |s: &Setup| s.layouts().iter().map(|l| s.name(l)).collect::<Vec<_>>();
-        assert_eq!(names(&s), ["Acomodo 2", "Acomodo 3"]);
+        assert_eq!(names(&s), ["Setup 2", "Setup 3"]);
         assert_eq!(s.next_layout(), 0);
         assert!(s.add("", vec![]));
-        assert_eq!(names(&s), ["Acomodo 1", "Acomodo 2", "Acomodo 3"]);
+        assert_eq!(names(&s), ["Setup 1", "Setup 2", "Setup 3"]);
     }
 
     #[test]

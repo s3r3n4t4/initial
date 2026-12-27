@@ -3,18 +3,19 @@
 Programa local para Windows con dos funciones: cómo arranca la PC y qué accesorios usa.
 Antes se llamaba Accesories Gateway.
 
-- **Initial Setup** (tab "Setup"): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
-- **Initial Accesories** (tab "Accesories"): qué accesorios están conectados, cuál se usa primero y con qué configuración.
+- **Initial Setup** ("Setup inicial" en el menú): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
+- **Initial Accesories** ("Accesorios" en el menú, que se abre y se cierra con sus secciones): qué accesorios están conectados, cuál se usa primero y con qué configuración.
 
-Estado: 0.4.0, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
+Estado: 0.5.0, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
 
-Idiomas: español, inglés, portugués, chino, alemán y francés, en Ajustes. La primera vez usa el de Windows, o inglés si no es uno de ellos. Los textos van dentro del programa; las letras chinas son las de Windows.
+Idiomas: español, inglés, portugués, chino, alemán y francés, en Configuración. La primera vez usa el de Windows, o inglés si no es uno de ellos. Los textos van dentro del programa; las letras chinas son las de Windows.
 
 ## Initial Setup
 
+- "Activar setup inicial", en Configuración, decide si abre los programas al iniciar sesión.
 - Dibuja los monitores a escala, como están acomodados en Windows, y ahí se arrastra cada programa.
-- Guarda hasta 3 acomodos, cada uno con su nombre, sus programas y sus lugares. Siempre hay uno activo, que es el que abre al iniciar sesión. Se puede ver y editar otro sin activarlo. Uno nuevo empieza vacío, como copia de otro o con lo que está abierto.
-- Al activar otro con ventanas abiertas, pregunta primero si las cierra o las deja, y después abre las nuevas. Lo que está en los dos acomodos no se cierra, solo se mueve. Nunca cierra a la fuerza: si un programa pregunta por algo sin guardar, espera la respuesta, y si se cancela sigue activo el anterior. Initial no se cierra.
+- Guarda hasta 3 setups, cada uno con su nombre, sus programas y sus lugares. Siempre hay uno activo, que es el que abre al iniciar sesión. Se puede ver y editar otro sin activarlo. Uno nuevo empieza vacío, como copia de otro o con lo que está abierto.
+- Al activar otro con ventanas abiertas, pregunta primero si las cierra o las deja, y después abre las nuevas. Lo que está en los dos setups no se cierra, solo se mueve. Nunca cierra a la fuerza: si un programa pregunta por algo sin guardar, espera la respuesta, y si se cancela sigue activo el anterior. Initial no se cierra.
 - Se cambia el tamaño desde las orillas. Se pega a bordes, mitades, tercios y otras ventanas.
 - Si el programa no permite cambiar su tamaño, solo se elige la posición. Se detecta al ver su ventana por primera vez.
 - Cada programa puede abrir normal, maximizado o minimizado.
@@ -70,6 +71,7 @@ Unas bocinas, audífonos o un micrófono nuevos quedan al final de su lista: con
 
 ### Comportamiento
 
+- "Activar accesorios", en Configuración, es general: vale para todos los accesorios.
 - Salida, micrófono y pantalla principal tienen listas de prioridad separadas.
 - Si el usuario cambia de dispositivo a mano, se respeta hasta que lo desconecte o conecte otro que vaya primero en esa lista.
 - Al conectar un dock, la app espera a que aparezcan todos sus accesorios antes de decidir.

@@ -31,7 +31,7 @@ fn main() {
         Ok(Err(e)) => shell::error("Initial", &t!("No se pudo abrir la ventana: {0}", e)),
         Err(_) => {
             shell::remove_icon();
-            shell::error("Initial", &t!("Initial se cerró por una falla. Vuelve a abrirla.\n\nEl detalle quedó solo en esta PC, en {0}. Si se repite, escríbeme desde Ajustes, Soporte.", crash::place()));
+            shell::error("Initial", &t!("Initial se cerró por una falla. Vuelve a abrirla.\n\nEl detalle quedó solo en esta PC, en {0}. Si se repite, escríbeme desde Configuración, Soporte.", crash::place()));
         }
     }
 }

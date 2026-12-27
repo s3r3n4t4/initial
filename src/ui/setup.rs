@@ -206,7 +206,7 @@ impl App {
         let Some(i) = l.apps.iter().position(|o| o.id == a.id) else { return };
         // El guardado, no el que se dibuja: puede traer un movimiento sin confirmar.
         let saved = l.apps[i].clone();
-        self.desk.removed = Some((t!("Eliminaste {0} del acomodo.", l.title(a)), vec![(i, saved)]));
+        self.desk.removed = Some((t!("Eliminaste {0} del setup.", l.title(a)), vec![(i, saved)]));
         if self.desk.selected == Some(a.id) {
             self.desk.selected = None;
         }
@@ -216,7 +216,7 @@ impl App {
 
     fn remove_all(&mut self, l: &Layout) {
         let all: Vec<(usize, StartApp)> = l.apps.iter().cloned().enumerate().collect();
-        let what = if all.len() == 1 { t!("Eliminaste 1 programa del acomodo.").into() } else { t!("Eliminaste {0} programas del acomodo.", all.len()) };
+        let what = if all.len() == 1 { t!("Eliminaste 1 programa del setup.").into() } else { t!("Eliminaste {0} programas del setup.", all.len()) };
         self.desk.removed = Some((what, all));
         self.desk.selected = None;
         self.edit_layout(l, |l| l.apps.clear());
@@ -273,6 +273,10 @@ impl App {
         let apps = &l.apps;
         dotted(ui, 30.0, |ui| {
             section(ui, t!("Tu Setup inicial de sistema"), t!("Arrastra cada programa a su lugar y usa sus orillas para cambiar el tamaño."));
+            if !s.setup_works() {
+                self.off_note(ui, t!("Setup inicial está apagado: nada se abre solo al iniciar."));
+                ui.add_space(16.0);
+            }
             self.layout_cards(ui, s, l);
             ui.add_space(16.0);
             ui.horizontal(|ui| {
@@ -499,7 +503,7 @@ impl App {
         sliders(p, Rect::from_center_size(pos2(rect.right() - 15.0, c), TOOL), open, r.hovered());
         let bin = Rect::from_center_size(pos2(rect.right() - 21.0 - TOOL.x, c), TOOL);
         let busy = s.arriving(l.id);
-        let tip = if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar del acomodo. El programa sigue instalado.") };
+        let tip = if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar del setup. El programa sigue instalado.") };
         if trash(ui, bin, Id::unique(("eliminar", a.id)), !busy, &t!("Eliminar {0}", title), tip) {
             self.remove_app(l, a);
         }
@@ -548,7 +552,7 @@ impl App {
             }
         });
         if !a.is_fixed() {
-            setting(ui, t!("Acomodo rápido"), |ui| {
+            setting(ui, t!("Posición rápida"), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for (name, area) in setup::presets(&m.work) {
                     let on = a.place.show == Show::Normal && real == area;
@@ -658,22 +662,23 @@ impl App {
                 return;
             }
             ui.spacing_mut().item_spacing.y = 0.0;
-            scroll_style(ui);
-            ScrollArea::vertical().max_height(360.0).auto_shrink(false).show_rows(ui, 40.0, found.len(), |ui, range| {
-                for i in &found[range] {
-                    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width() - 20.0, 40.0), Sense::click());
-                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &i.name));
-                    if r.hovered() {
-                        ui.painter().rect_filled(rect, 8, SURFACE);
+            scrolling(ui, "programas", |ui| {
+                ScrollArea::vertical().max_height(360.0).auto_shrink(false).show_rows(ui, 40.0, found.len(), |ui, range| {
+                    for i in &found[range] {
+                        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width() - 20.0, 40.0), Sense::click());
+                        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &i.name));
+                        if r.hovered() {
+                            ui.painter().rect_filled(rect, 8, SURFACE);
+                        }
+                        self.desk.paint_icon(ui, s, &i.target, &i.name, Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), Vec2::splat(24.0)));
+                        let g = line(ui.painter(), &i.name, font(W::Medium, 15.0), INK, 0.0, rect.width() - 60.0);
+                        put(ui.painter(), pos2(rect.left() + 46.0, rect.center().y - g.size().y / 2.0), g);
+                        focus_ring(ui, &r, rect.shrink(4.0), 6);
+                        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            chosen = Some(i.target.clone());
+                        }
                     }
-                    self.desk.paint_icon(ui, s, &i.target, &i.name, Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), Vec2::splat(24.0)));
-                    let g = line(ui.painter(), &i.name, font(W::Medium, 15.0), INK, 0.0, rect.width() - 60.0);
-                    put(ui.painter(), pos2(rect.left() + 46.0, rect.center().y - g.size().y / 2.0), g);
-                    focus_ring(ui, &r, rect.shrink(4.0), 6);
-                    if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        chosen = Some(i.target.clone());
-                    }
-                }
+                })
             });
         });
         if let Some(t) = chosen {
@@ -693,7 +698,7 @@ impl App {
         let r = Modal::new(Id::unique("reemplazar")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
             ui.set_width(430.0);
             ui.spacing_mut().item_spacing.y = 12.0;
-            heading(ui, t!("¿Reemplazar este acomodo?"), 26.0, INK);
+            heading(ui, t!("¿Reemplazar este setup?"), 26.0, INK);
             text(ui, t!("Se quitan los programas de tu lista y se ponen los que tienes abiertos, con su lugar y tamaño actuales."), W::Regular, 15.0, BODY);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -720,7 +725,7 @@ impl App {
             ui.set_width(430.0);
             ui.spacing_mut().item_spacing.y = 12.0;
             heading(ui, t!("¿Eliminar todos?"), 26.0, INK);
-            let help = if active { t!("Se vacía tu acomodo y nada se abrirá al iniciar. Los programas siguen instalados en tu PC.") } else { t!("Se vacía este acomodo. Los programas siguen instalados en tu PC.") };
+            let help = if active { t!("Se vacía tu setup y nada se abrirá al iniciar. Los programas siguen instalados en tu PC.") } else { t!("Se vacía este setup. Los programas siguen instalados en tu PC.") };
             text(ui, help, W::Regular, 15.0, BODY);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -751,7 +756,7 @@ impl App {
         if all.full() {
             return;
         }
-        let label = t!("Nuevo acomodo");
+        let label = t!("Nuevo setup");
         let rect = at(all.others.len() + 1);
         let r = ui.interact(rect, Id::unique("nuevo acomodo"), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
@@ -803,7 +808,7 @@ impl App {
         }
         let bin = pen.translate(vec2(TOOL.x + 6.0, 0.0));
         let busy = s.arriving(l.id);
-        let tip = if active { t!("Es el activo. Activa otro antes de eliminarlo.") } else if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar acomodo") };
+        let tip = if active { t!("Es el activo. Activa otro antes de eliminarlo.") } else if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar setup") };
         if trash(ui, bin, Id::unique(("eliminar acomodo", l.id)), !active && !busy, &t!("Eliminar {0}", name), tip) {
             self.desk.confirm_delete = Some(l.id);
         }
@@ -828,12 +833,12 @@ impl App {
     fn naming_dialog(&mut self, ui: &mut Ui, s: &Snapshot, seen: &Layout) {
         let Some(mut n) = self.desk.naming.take() else { return };
         let all = &s.config.setup;
-        let standard = t!("Acomodo {0}", all.next_layout() + 1);
+        let standard = t!("Setup {0}", all.next_layout() + 1);
         let mut close = false;
         let r = Modal::new(Id::unique("nombre del acomodo")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
             ui.set_width(430.0);
             ui.spacing_mut().item_spacing.y = 12.0;
-            heading(ui, if n.of.is_some() { t!("Cambiar nombre") } else { t!("Nuevo acomodo") }, 26.0, INK);
+            heading(ui, if n.of.is_some() { t!("Cambiar nombre") } else { t!("Nuevo setup") }, 26.0, INK);
             let box_at = ui.painter().add(Shape::Noop);
             let hint = if n.of.is_some() { "" } else { &standard };
             let e = ui.add(TextEdit::singleline(&mut n.text).hint_text(hint).char_limit(LAYOUT_NAME).desired_width(f32::INFINITY).margin(vec2(12.0, 8.0)));
@@ -901,7 +906,7 @@ impl App {
             ui.set_width(430.0);
             ui.spacing_mut().item_spacing.y = 12.0;
             heading(ui, &t!("¿Eliminar {0}?", all.name(l)), 26.0, INK);
-            text(ui, t!("Se borra el acomodo con los lugares de sus programas, y no se puede recuperar. Los programas siguen instalados en tu PC."), W::Regular, 15.0, BODY);
+            text(ui, t!("Se borra el setup con los lugares de sus programas, y no se puede recuperar. Los programas siguen instalados en tu PC."), W::Regular, 15.0, BODY);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if danger(ui, t!("Sí, eliminar")).clicked() {
@@ -931,7 +936,7 @@ impl App {
             ui.set_width(520.0);
             ui.spacing_mut().item_spacing.y = 12.0;
             heading(ui, t!("¿Cierro lo que tienes abierto?"), 26.0, INK);
-            text(ui, t!("Vas a activar {0}. Esto está abierto y no es parte de ese acomodo:", name), W::Regular, 15.0, BODY);
+            text(ui, t!("Vas a activar {0}. Esto está abierto y no es parte de ese setup:", name), W::Regular, 15.0, BODY);
             let mut names = open.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
             if open.len() > SHOWN {
                 names = t!("{0} y {1} más", names, open.len() - SHOWN);

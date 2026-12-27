@@ -58,9 +58,13 @@ pub(super) fn other_updates(s: &Snapshot) -> Vec<&DriverUpdate> {
 }
 
 impl App {
-    fn state_note(&self, ui: &mut Ui, s: &Snapshot, i: usize, l: List) {
+    fn paused(&mut self, ui: &mut Ui) {
+        self.off_note(ui, t!("Accesorios está apagado: decide Windows."));
+    }
+
+    fn state_note(&mut self, ui: &mut Ui, s: &Snapshot, i: usize, l: List) {
         if !s.config.auto {
-            text(ui, t!("La prioridad automática está en pausa. Nada cambiará solo."), W::Regular, 17.0, BODY);
+            self.paused(ui);
         } else if s.manual[i] {
             text(ui, t!("Lo elegiste a mano. Se respeta hasta que lo desconectes o conectes uno que vaya primero en tu lista."), W::Regular, 17.0, BODY);
             if primary(ui, t!("Volver a la prioridad")).clicked()
@@ -89,7 +93,10 @@ impl App {
             _ => (t!("No hay micrófono"), t!("en uso.").to_string()),
         };
         hero(ui, top, &accent, |ui| {
-            self.state_note(ui, s, 1, List::Input);
+            // Bloqueados, no decide Windows: el bloqueo sigue aunque Accesorios esté apagado.
+            if !blocked || s.config.auto {
+                self.state_note(ui, s, 1, List::Input);
+            }
             // Al bloquear, el botón para quitarlo queda en la franja superior de todas las secciones.
             if !blocked && primary(ui, t!("Bloquear micrófonos")).clicked() {
                 self.engine.edit(|c| c.mic_block = true);
@@ -97,6 +104,8 @@ impl App {
             if blocked && !s.autostart {
                 text(ui, t!("Si reinicias, siguen en silencio, pero los que conectes después no se bloquean hasta que abras Initial."), W::Regular, 15.0, BODY);
                 if secondary(ui, t!("Iniciar con Windows")).clicked() {
+                    // Setup se veía apagado. Solo se enciende en Configuración.
+                    self.engine.edit(|c| c.setup.on = false);
                     self.engine.send(Cmd::SetAutostart(true));
                 }
             }
@@ -139,6 +148,9 @@ impl App {
 
     pub(super) fn mouse(&mut self, ui: &mut Ui, s: &Snapshot) {
         hero(ui, t!("Tu puntero va a"), &t!("{0} de 20.", s.mouse.speed), |ui| {
+            if !s.config.auto {
+                return self.paused(ui);
+            }
             text(ui, t!("Windows usa un solo ajuste para todos. La app aplica el perfil del primero de la lista que esté conectado."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {
@@ -150,6 +162,9 @@ impl App {
     pub(super) fn keyboard(&mut self, ui: &mut Ui, s: &Snapshot) {
         let now = s.layout.and_then(|h| s.layouts.iter().find(|x| x.0 == h)).map_or(t!("sin detectar"), |x| language(&x.1));
         hero(ui, t!("Tu teclado predeterminado:"), &t!("{0}.", now), |ui| {
+            if !s.config.auto {
+                return self.paused(ui);
+            }
             text(ui, t!("Elige con qué idioma y distribución quieres escribir en cada teclado."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {
@@ -331,7 +346,11 @@ impl App {
 
     pub(super) fn settings(&mut self, ui: &mut Ui, s: &Snapshot) {
         band(ui, BG, 48.0, |ui| {
-            section(ui, t!("Ajustes"), t!("Todo se guarda en esta PC. La app no tiene cuentas ni se conecta a internet."));
+            section(ui, t!("Configuración"), t!("Todo se guarda en esta PC. La app no tiene cuentas ni se conecta a internet."));
+            text(ui, t!("¿Qué quieres activar?"), W::Medium, 15.0, INK);
+            ui.add_space(12.0);
+            self.decisions(ui, s);
+            ui.add_space(26.0);
             rule(ui);
             let (row, _) = setting_row(ui, t!("Idioma"), t!("Cambia los textos de Initial. Los nombres de tus programas y accesorios se quedan igual."), 220.0, Sense::hover());
             row_buttons(ui, row, 220.0, |ui| {
@@ -348,7 +367,7 @@ impl App {
                     self.engine.edit(move |c| c.lang = Some(pick));
                 }
             });
-            if switch(ui, t!("Iniciar con Windows"), t!("Arranca oculta en la bandeja cuando entras a tu sesión. Setup lo necesita para abrir tus programas."), s.autostart) {
+            if switch(ui, t!("Iniciar con Windows"), t!("Arranca oculta en la bandeja cuando entras a tu sesión. Setup inicial lo necesita para abrir tus programas."), s.autostart) {
                 self.engine.send(Cmd::SetAutostart(!s.autostart));
             }
             if switch(ui, t!("Usar el mismo dispositivo para llamadas"), t!("Si lo apagas, Windows conserva aparte el dispositivo de comunicaciones."), s.config.calls) {
@@ -392,7 +411,7 @@ impl App {
                 ui.set_width(470.0);
                 ui.spacing_mut().item_spacing.y = 12.0;
                 heading(ui, t!("¿Desinstalar la app?"), 26.0, INK);
-                text(ui, t!("Se borran tu acomodo de programas, tus listas, perfiles e historial, y no se pueden recuperar. También se quita el inicio con Windows y se elimina este archivo:"), W::Regular, 15.0, BODY);
+                text(ui, t!("Se borran tus setups, tus listas, perfiles e historial, y no se pueden recuperar. También se quita el inicio con Windows y se elimina este archivo:"), W::Regular, 15.0, BODY);
                 muted(ui, std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
                 text(ui, t!("Se quitan el bloqueo de micrófonos y los perfiles de mouse y teclado. Tus dispositivos y drivers se quedan como están."), W::Regular, 15.0, BODY);
                 ui.add_space(8.0);

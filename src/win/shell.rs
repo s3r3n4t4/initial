@@ -220,7 +220,7 @@ unsafe fn menu(hwnd: HWND) {
         let Ok(m) = CreatePopupMenu() else { return };
         let check = if AUTO.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(m, MF_STRING, ID_OPEN, &HSTRING::from(t!("Abrir")));
-        let _ = AppendMenuW(m, MF_STRING | check, ID_AUTO, &HSTRING::from(t!("Prioridad automática")));
+        let _ = AppendMenuW(m, MF_STRING | check, ID_AUTO, &HSTRING::from(t!("Activar accesorios")));
         let mic = MIC.load(Ordering::Relaxed);
         let _ = AppendMenuW(m, MF_STRING | if mic { MF_CHECKED } else { MF_UNCHECKED }, ID_MIC, &HSTRING::from(t!("Bloquear micrófonos")));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());

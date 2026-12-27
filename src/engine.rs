@@ -157,6 +157,10 @@ impl Snapshot {
     pub fn device(&self, key: &str) -> Option<&Device> {
         self.devices.iter().find(|d| d.key == key)
     }
+    /// Si al entrar a la sesión se abren los programas. Sin iniciar con Windows no hay quien los abra.
+    pub fn setup_works(&self) -> bool {
+        self.config.setup.on && self.autostart
+    }
     pub fn pending(&self) -> usize {
         self.events.iter().filter(|e| !e.resolved).count()
     }
@@ -865,7 +869,7 @@ impl Engine {
     /// Activa un acomodo y abre sus programas.
     fn launch(&mut self, to: u32) {
         if self.cfg.setup.layout(to).is_none_or(|l| l.apps.is_empty()) {
-            self.snap.problem = Some(t!("Ese acomodo ya no tiene programas, así que el cambio se detuvo. Sigue activo {0}.", self.cfg.setup.name(&self.cfg.setup.active)));
+            self.snap.problem = Some(t!("Ese setup ya no tiene programas, así que el cambio se detuvo. Sigue activo {0}.", self.cfg.setup.name(&self.cfg.setup.active)));
             return;
         }
         if self.cfg.setup.activate(to) {
@@ -917,7 +921,7 @@ impl Engine {
         // Si la lista cambió mientras tanto, el usuario está en la app y ahí lo ve.
         let done = apps.iter().filter(|a| state(a).is_some()).count();
         if !bad.is_empty() {
-            shell::balloon(t!("Initial Setup terminó con pendientes"), &t!("Revisa en la app: {0}.", bad.join(", ")));
+            shell::balloon(t!("Setup inicial terminó con pendientes"), &t!("Revisa en la app: {0}.", bad.join(", ")));
         } else if done > 0 && done == apps.len() {
             shell::notice(&setup::ready(done), t!("Initial ya no moverá tus ventanas."));
         }

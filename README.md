@@ -26,6 +26,14 @@ Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no 
 
 ## Versiones
 
+### 0.5.0
+
+- **Un solo menú:** "Setup inicial" y "Accesorios" ahora están en el menú lateral, sin pestañas. Accesorios se abre y se cierra para mostrar sus secciones.
+- **Tú decides qué se activa:** Configuración, antes "Ajustes", empieza con dos botones grandes: "Activar setup inicial" y "Activar accesorios".
+- **Si algo está apagado, te lo dice:** la sección lo explica y te lleva a donde se enciende.
+- **Setup 1, 2 y 3:** así se llaman ahora los acomodos. Los que ya tienen un nombre tuyo lo conservan.
+- **Barra de scroll más discreta:** se ve al abrir una página, mientras te mueves o al acercar el mouse a la orilla. Quieta, desaparece.
+
 ### 0.4.0
 
 - **Hasta 3 acomodos:** cada uno con su nombre, sus programas y sus lugares. Solo uno está activo, y es el que abre al iniciar la PC.

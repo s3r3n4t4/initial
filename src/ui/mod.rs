@@ -11,6 +11,7 @@ use crate::lang::{self, Lang};
 use crate::model::List;
 use crate::runner;
 use crate::win::shell;
+use eframe::egui::collapsing_header::CollapsingState;
 use eframe::egui::{self, *};
 use parts::*;
 use std::sync::Arc;
@@ -31,15 +32,8 @@ pub enum Page {
     Settings,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab {
-    Setup,
-    Accessories,
-}
-
-const SETUP: [(Page, &str); 1] = [(Page::Desk, later!("Acomodos"))];
-
-const PAGES: [(Page, &str); 8] = [
+/// Lo que se abre dentro de "Accesorios" en el menú.
+const ACCESSORIES: [(Page, &str); 8] = [
     (Page::Output, later!("Bocinas y audífonos")),
     (Page::Mics, later!("Micrófonos")),
     (Page::Cameras, later!("Cámaras")),
@@ -53,8 +47,9 @@ const PAGES: [(Page, &str); 8] = [
 pub struct App {
     engine: Handle,
     hwnd: isize,
-    tab: Tab,
     page: Page,
+    /// "Accesorios" está desplegado en el menú.
+    unfolded: bool,
     desk: setup::Desk,
     /// Fila abierta.
     open: Option<String>,
@@ -90,8 +85,8 @@ impl App {
         App {
             engine,
             hwnd,
-            tab: Tab::Setup,
             page: Page::Desk,
+            unfolded: false,
             desk: Default::default(),
             open: None,
             reveal: None,
@@ -120,7 +115,7 @@ impl App {
             Some(List::Keyboard) => Page::Keyboard,
             None => Page::Cameras,
         };
-        self.tab = Tab::Accessories;
+        self.unfolded = true;
         self.go(page);
         self.alias = saved.alias.clone().unwrap_or_default();
         (self.open, self.reveal) = (Some(key.to_string()), Some(key.to_string()));
@@ -139,57 +134,72 @@ impl App {
         logo(ui.painter(), top.min + vec2(14.0, 0.0), 40.0);
         let name = line(ui.painter(), "Initial", font(W::Semi, 22.0), INK, -0.8, 140.0);
         put(ui.painter(), pos2(top.left() + 66.0, top.center().y - name.size().y / 2.0), name);
-        ui.add_space(14.0);
-        let w = ui.available_width();
-        if let Some(i) = tabs(ui, &["Setup", "Accesories"], self.tab as usize, 38.0, w) {
-            (self.tab, self.page) = if i == 0 { (Tab::Setup, Page::Desk) } else { (Tab::Accessories, Page::Output) };
-            self.go(self.page);
+        ui.add_space(32.0);
+        if side_item(ui, t!("Setup inicial"), self.page == Page::Desk, 0) {
+            self.go(Page::Desk);
         }
-        ui.add_space(8.0);
-        let pages: &[(Page, &str)] = if self.tab == Tab::Setup { &SETUP } else { &PAGES };
-        for (p, name) in pages {
-            let badge = if *p == Page::Watch { s.pending() } else { 0 };
-            if side_item(ui, lang::tr(name), self.page == *p, badge) {
-                self.go(*p);
+        // Plegado, el grupo muestra lo que esconde: la sección abierta y los avisos.
+        let inside = ACCESSORIES.iter().any(|p| p.0 == self.page);
+        let mut fold = CollapsingState::load_with_default_open(ui.ctx(), Id::unique("accesorios"), self.unfolded);
+        let shown = fold.openness(ui.ctx());
+        if side_group(ui, t!("Accesorios"), inside && !self.unfolded, shown, if self.unfolded { 0 } else { s.pending() }) {
+            self.unfolded = !self.unfolded;
+        }
+        fold.set_open(self.unfolded);
+        fold.show_body_unindented(ui, |ui| {
+            for (p, name) in ACCESSORIES {
+                let badge = if p == Page::Watch { s.pending() } else { 0 };
+                if side_child(ui, lang::tr(name), self.page == p, badge) {
+                    self.go(p);
+                }
             }
-        }
+        });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            // De abajo hacia arriba: los ajustes son de toda la app y van al final, aparte
-            // del interruptor, que cambia con cada función.
-            if side_item(ui, t!("Ajustes"), self.page == Page::Settings, 0) {
+            // De abajo hacia arriba: la versión al pie y, después de la línea, lo que es de toda la app.
+            let (foot, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+            let version = env!("CARGO_PKG_VERSION");
+            r.widget_info(|| WidgetInfo::labeled(Role::Label, true, t!("Versión {0}", version)));
+            // "ver" queda igual en todos los idiomas, como parte del número.
+            ui.painter().text(foot.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, format!("ver {version}"), font(W::Regular, 13.0), MUTED);
+            if side_item(ui, t!("Configuración"), self.page == Page::Settings, 0) {
                 self.go(Page::Settings);
             }
             ui.add_space(6.0);
             let y = ui.cursor().bottom();
             ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, LINE));
-            ui.add_space(10.0);
-            match self.tab {
-                Tab::Setup => self.setup_switch(ui, s),
-                Tab::Accessories => self.accessories_switch(ui, s),
-            }
         });
     }
 
-    fn setup_switch(&mut self, ui: &mut Ui, s: &Snapshot) {
-        // Sin iniciar con Windows no hay quien los abra.
-        let on = s.config.setup.on && s.autostart;
-        let all = &s.config.setup;
-        let one = all.others.is_empty();
-        let help = if on && !one { &t!("Al entrar a tu sesión se abre {0}.", all.name(&all.active)) } else if on { t!("Al entrar a tu sesión, la app abre y acomoda tus programas.") } else { t!("Apagado: tus programas solo se acomodan cuando lo pides.") };
-        if side_switch(ui, t!("Abrir al iniciar"), help, on) {
-            self.engine.edit(move |c| c.setup.on = !on);
-            if !on && !s.autostart {
+    /// Lo primero de Configuración: qué partes de la app trabajan. No está en ninguna otra página.
+    fn decisions(&mut self, ui: &mut Ui, s: &Snapshot) {
+        let (setup, auto) = (s.setup_works(), s.config.auto);
+        let [setup_hit, auto_hit] = big_switches(
+            ui,
+            [
+                (t!("Activar setup inicial"), t!("Al entrar a tu sesión, abre tus programas y pone cada uno en su lugar. Inicia con Windows."), setup),
+                (t!("Activar accesorios"), t!("Usa siempre el accesorio que va primero en tu lista, con su volumen y su perfil. Apagado, decide Windows."), auto),
+            ],
+        );
+        if setup_hit {
+            self.engine.edit(move |c| c.setup.on = !setup);
+            if !setup && !s.autostart {
                 self.engine.send(Cmd::SetAutostart(true));
             }
         }
+        if auto_hit {
+            self.engine.edit(move |c| c.auto = !auto);
+        }
     }
 
-    fn accessories_switch(&mut self, ui: &mut Ui, s: &Snapshot) {
-        let on = s.config.auto;
-        let help = if on { t!("La app aplica siempre tu orden, volumen y perfiles.") } else { t!("Apagada: Windows decide, como lo hace normalmente.") };
-        if side_switch(ui, t!("Prioridad automática"), help, on) {
-            self.engine.edit(move |c| c.auto = !on);
-        }
+    /// Avisa que una función está apagada y lleva a donde se enciende.
+    fn off_note(&mut self, ui: &mut Ui, what: &str) {
+        ui.horizontal(|ui| {
+            text(ui, what, W::Regular, 15.0, BODY);
+            ui.add_space(6.0);
+            if secondary(ui, t!("Ir a Configuración")).clicked() {
+                self.go(Page::Settings);
+            }
+        });
     }
 
     fn notices(&mut self, ui: &mut Ui, s: &Snapshot) {
@@ -228,7 +238,7 @@ impl App {
         if s.stopped {
             band(ui, SURFACE, 20.0, |ui| {
                 text(ui, t!("Initial dejó de funcionar"), W::Semi, 17.0, DANGER);
-                muted(ui, t!("Ya no aplica tus listas ni vigila nada. Ciérrala desde la bandeja, con Salir, y vuelve a abrirla. Si se repite, escríbeme desde Ajustes, Soporte."));
+                muted(ui, t!("Ya no aplica tus listas ni vigila nada. Ciérrala desde la bandeja, con Salir, y vuelve a abrirla. Si se repite, escríbeme desde Configuración, Soporte."));
                 muted(ui, t!("El detalle quedó solo en esta PC: {0}", crate::crash::place()));
             });
         }
@@ -312,7 +322,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             shell::show_window(self.hwnd, false);
             if !self.told_tray.swap(true, Ordering::Relaxed) {
-                shell::notice(t!("Sigo activo en la bandeja"), t!("Para cerrar por completo, entra a Ajustes y elige Cerrar Initial."));
+                shell::notice(t!("Sigo activo en la bandeja"), t!("Para cerrar por completo, entra a Configuración y elige Cerrar Initial."));
             }
         }
     }
@@ -340,60 +350,66 @@ impl eframe::App for App {
         if let Some(k) = shell::touched() {
             self.show_device(&s, &k);
         }
+        self.menu(ui, &s);
+        self.body(ui, &s);
+    }
+}
+
+impl App {
+    fn menu(&mut self, ui: &mut Ui, s: &Snapshot) {
         Panel::left("lado")
             .exact_size(SIDE_W)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(BG).inner_margin(Margin { left: 16, right: 16, top: 26, bottom: 20 }))
             .show(ui, |ui| {
-                self.side(ui, &s);
+                self.side(ui, s);
                 let r = ui.max_rect().expand2(vec2(16.0, 26.0));
                 ui.painter().with_clip_rect(r).vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, LINE));
             });
-        self.body(ui, &s);
     }
-}
 
-impl App {
     /// Contenido de la sección abierta.
     fn body(&mut self, ui: &mut Ui, s: &Snapshot) {
         CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| {
-            scroll_style(ui);
-            ScrollArea::vertical().id_salt(self.page as u8).auto_shrink(false).show(ui, |ui| {
-                ui.visuals_mut().extreme_bg_color = BG;
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if !s.ready {
-                    band(ui, BG, 60.0, |ui| muted(ui, t!("Buscando tus accesorios…")));
-                    return;
-                }
-                self.notices(ui, s);
-                self.forget_dialog(ui, s);
-                match self.page {
-                    Page::Desk => self.desk(ui, s),
-                    Page::Output => self.output(ui, s),
-                    Page::Mics => self.mics(ui, s),
-                    Page::Cameras => self.cameras(ui, s),
-                    Page::Displays => self.displays(ui, s),
-                    Page::Mouse => self.mouse(ui, s),
-                    Page::Keyboard => self.keyboard(ui, s),
-                    Page::Watch => self.watch(ui, s),
-                    Page::Drivers => self.drivers(ui, s),
-                    Page::Settings => self.settings(ui, s),
-                }
-                // Si la sección termina en una franja gris, el gris sigue hasta el borde de la ventana.
-                let gray = match self.page {
-                    Page::Watch => true,
-                    Page::Drivers => !pages::other_updates(s).is_empty(),
-                    _ => false,
-                };
-                if gray {
-                    let rest = Rect::from_min_max(ui.cursor().left_top(), ui.clip_rect().max);
-                    if rest.is_positive() {
-                        ui.painter().rect_filled(rest, 0, SURFACE);
+            let page = self.page as u8;
+            scrolling(ui, page, |ui| {
+                ScrollArea::vertical().id_salt(page).auto_shrink(false).show(ui, |ui| {
+                    ui.visuals_mut().extreme_bg_color = BG;
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if !s.ready {
+                        band(ui, BG, 60.0, |ui| muted(ui, t!("Buscando tus accesorios…")));
+                        return;
                     }
-                } else {
-                    ui.add_space(48.0);
-                }
+                    self.notices(ui, s);
+                    self.forget_dialog(ui, s);
+                    match self.page {
+                        Page::Desk => self.desk(ui, s),
+                        Page::Output => self.output(ui, s),
+                        Page::Mics => self.mics(ui, s),
+                        Page::Cameras => self.cameras(ui, s),
+                        Page::Displays => self.displays(ui, s),
+                        Page::Mouse => self.mouse(ui, s),
+                        Page::Keyboard => self.keyboard(ui, s),
+                        Page::Watch => self.watch(ui, s),
+                        Page::Drivers => self.drivers(ui, s),
+                        Page::Settings => self.settings(ui, s),
+                    }
+                    // Si la sección termina en una franja gris, el gris sigue hasta el borde de la ventana.
+                    let gray = match self.page {
+                        Page::Watch => true,
+                        Page::Drivers => !pages::other_updates(s).is_empty(),
+                        _ => false,
+                    };
+                    if gray {
+                        let rest = Rect::from_min_max(ui.cursor().left_top(), ui.clip_rect().max);
+                        if rest.is_positive() {
+                            ui.painter().rect_filled(rest, 0, SURFACE);
+                        }
+                    } else {
+                        ui.add_space(48.0);
+                    }
+                })
             });
         });
     }
@@ -431,8 +447,8 @@ mod tests {
         let app = App {
             engine,
             hwnd: 0,
-            tab: Tab::Accessories,
             page: Page::Output,
+            unfolded: false,
             desk: Default::default(),
             open: None,
             reveal: None,
@@ -573,12 +589,12 @@ mod tests {
     fn a_notice_opens_its_device_and_brings_it_into_view() {
         let keys: Vec<String> = (0..30).map(|i| format!("d{i}")).collect();
         let (mut app, _rx, _) = app(&keys.iter().map(String::as_str).collect::<Vec<_>>());
-        (app.tab, app.page) = (Tab::Setup, Page::Desk);
+        app.page = Page::Desk;
         let s = app.engine.snapshot();
         app.show_device(&s, "olvidado");
         assert_eq!(app.page, Page::Desk);
         app.show_device(&s, "d29");
-        assert_eq!((app.tab, app.page, app.open.as_deref()), (Tab::Accessories, Page::Output, Some("d29")));
+        assert_eq!((app.unfolded, app.page, app.open.as_deref()), (true, Page::Output, Some("d29")));
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut seen = false;
@@ -589,6 +605,122 @@ mod tests {
             seen = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "d29" && c.clip_rect.contains(t.pos)));
         }
         assert!(seen);
+    }
+
+    /// Dibuja la ventana más chica que se permite, con el menú y la sección. Da clic en cada texto, en orden.
+    fn click_through(app: &mut App, s: &Snapshot, names: &[&str]) -> Vec<epaint::ClippedShape> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut t = 0.0;
+        let mut run = |app: &mut App, events: Vec<egui::Event>| {
+            t += 0.2;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1080.0, 640.0))), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                app.menu(ui, s);
+                app.body(ui, s);
+            });
+            out.textures_delta.clear();
+            out.shapes
+        };
+        for name in names {
+            (0..4).for_each(|_| drop(run(app, vec![])));
+            let at = place_of(&run(app, vec![]), name).unwrap_or_else(|| panic!("no se ve {name}")).center();
+            let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::default() };
+            for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+                run(app, vec![e]);
+            }
+        }
+        (0..4).for_each(|_| drop(run(app, vec![])));
+        run(app, vec![])
+    }
+
+    /// Dónde está un texto que se ve completo.
+    fn place_of(shapes: &[epaint::ClippedShape], text: &str) -> Option<Rect> {
+        shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if t.galley.text() == text => Some(Rect::from_min_size(t.pos, t.galley.size())).filter(|r| c.clip_rect.contains_rect(*r)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_menu_folds_its_accessories_without_leaving_the_page() {
+        let (mut app, _rx, _) = app(&["a"]);
+        app.page = Page::Desk;
+        let s = app.engine.snapshot();
+        let seen = click_through(&mut app, &s, &[]);
+        assert!(place_of(&seen, "Teclado").is_none());
+        let seen = click_through(&mut app, &s, &["Accesorios"]);
+        assert_eq!(app.page, Page::Desk);
+        // Abierto cabe completo en la ventana más chica, sin encimarse con Configuración.
+        let last = place_of(&seen, "Drivers").unwrap();
+        assert!(last.bottom() + 12.0 < place_of(&seen, "Configuración").unwrap().top());
+        click_through(&mut app, &s, &["Teclado"]);
+        assert_eq!(app.page, Page::Keyboard);
+        let seen = click_through(&mut app, &s, &["Accesorios"]);
+        assert_eq!(app.page, Page::Keyboard);
+        assert!(place_of(&seen, "Micrófonos").is_none());
+        click_through(&mut app, &s, &["Setup inicial"]);
+        assert_eq!(app.page, Page::Desk);
+    }
+
+    #[test]
+    fn both_functions_are_turned_on_only_in_settings() {
+        let names = ["Activar setup inicial", "Activar accesorios"];
+        for (page, _) in ACCESSORIES.iter().chain(&[(Page::Desk, "")]) {
+            let (mut app, _rx, _) = app(&["a"]);
+            app.page = *page;
+            let s = app.engine.snapshot();
+            let seen = click_through(&mut app, &s, &[]);
+            assert!(names.iter().all(|n| place_of(&seen, n).is_none()), "{page:?}");
+        }
+        for (i, name) in names.into_iter().enumerate() {
+            let (mut app, rx, mut config) = app(&["a"]);
+            let s = app.engine.snapshot();
+            let before = (config.setup.on, config.auto);
+            click_through(&mut app, &s, &["Configuración", name]);
+            assert_eq!(app.page, Page::Settings);
+            let mut starts = false;
+            while let Ok(c) = rx.try_recv() {
+                match c {
+                    Cmd::Edit(f) => f(&mut config),
+                    Cmd::SetAutostart(on) => starts = on,
+                    _ => {}
+                }
+            }
+            // Setup no sirve de nada si la app no inicia con Windows.
+            assert_eq!((config.setup.on, config.auto, starts), if i == 0 { (true, before.1, true) } else { (before.0, !before.1, false) });
+        }
+    }
+
+    #[test]
+    fn starting_with_windows_from_the_mics_does_not_turn_setup_on() {
+        let (mut app, rx, mut config) = app(&["a"]);
+        app.page = Page::Mics;
+        (config.setup.on, config.mic_block) = (true, true);
+        let s = Snapshot { config: config.clone(), ready: true, ..Default::default() };
+        assert!(!s.setup_works());
+        click_through(&mut app, &s, &["Iniciar con Windows"]);
+        let mut starts = false;
+        while let Ok(c) = rx.try_recv() {
+            match c {
+                Cmd::Edit(f) => f(&mut config),
+                Cmd::SetAutostart(on) => starts = on,
+                _ => {}
+            }
+        }
+        assert_eq!((starts, config.setup.on), (true, false));
+    }
+
+    #[test]
+    fn a_section_that_is_off_leads_to_settings() {
+        for page in [Page::Desk, Page::Output, Page::Mics, Page::Displays, Page::Mouse, Page::Keyboard] {
+            let (mut app, _rx, mut config) = app(&["a"]);
+            app.page = page;
+            config.auto = false;
+            let s = Snapshot { config, ready: true, ..Default::default() };
+            click_through(&mut app, &s, &["Ir a Configuración"]);
+            assert_eq!(app.page, Page::Settings, "{page:?}");
+        }
     }
 
     fn drag(from: f32, to: f32) -> Vec<String> {
@@ -633,7 +765,7 @@ mod tests {
         let s = Snapshot { config: config.clone(), monitors: vec![m], ready: true, ..Default::default() };
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        (app.tab, app.page) = (Tab::Setup, Page::Desk);
+        app.page = Page::Desk;
         let mut run = |t: f64, events: Vec<egui::Event>| {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(932.0, 900.0))), time: Some(t), events, ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
@@ -701,6 +833,33 @@ mod tests {
         let mut out = None;
         shapes.iter().filter(|c| c.clip_rect.contains(at)).for_each(|c| find(&c.shape, at, &mut out));
         out
+    }
+
+    #[test]
+    fn the_scroll_bar_hides_when_nothing_moves() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (mut app, _rx, _) = app(&[]);
+        app.page = Page::Settings;
+        let s = Snapshot { ready: true, ..Default::default() };
+        // Tramos de 0.1 segundos: abre, espera, mueve la rueda, espera, se acerca a la barra y se aleja.
+        let mut bar = vec![];
+        for i in 0..90 {
+            let mut events = vec![];
+            if i == 30 {
+                events.push(egui::Event::PointerMoved(pos2(500.0, 300.0)));
+                events.push(egui::Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -80.0), phase: TouchPhase::Move, source: MouseWheelSource::Wheel, modifiers: Modifiers::default() });
+            }
+            if i == 60 || i == 70 {
+                events.push(egui::Event::PointerMoved(pos2(if i == 60 { 990.0 } else { 500.0 }, 300.0)));
+            }
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(i as f64 * 0.1), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
+            out.textures_delta.clear();
+            // Lo que se ve en la orilla es blanco cuando no hay barra.
+            bar.push(out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.rect.left() > 980.0 && r.rect.width() < 13.0 && r.rect.height() > 40.0 && r.fill.a() > 0)));
+        }
+        assert_eq!([3, 25, 33, 55, 65, 85].map(|i| bar[i]), [true, false, true, false, true, false]);
     }
 
     #[test]
