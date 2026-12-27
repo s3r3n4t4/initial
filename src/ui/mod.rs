@@ -7,6 +7,7 @@ mod theme;
 
 use crate::config::Tamper;
 use crate::engine::{Cmd, Handle, Snapshot};
+use crate::model::List;
 use crate::win::shell;
 use eframe::egui::{self, *};
 use parts::*;
@@ -55,6 +56,8 @@ pub struct App {
     desk: setup::Desk,
     /// Fila abierta.
     open: Option<String>,
+    /// Fila que hay que dejar a la vista.
+    reveal: Option<String>,
     /// Texto del nombre que se está editando.
     alias: String,
     /// Valor de un control mientras se arrastra, o sin guardar todavía.
@@ -88,6 +91,7 @@ impl App {
             page: Page::Desk,
             desk: Default::default(),
             open: None,
+            reveal: None,
             alias: String::new(),
             draft: None,
             done: None,
@@ -99,6 +103,23 @@ impl App {
             hide_in: if start_hidden { 2 } else { 0 },
             told_tray: Arc::new(AtomicBool::new(start_hidden)),
         }
+    }
+
+    /// Abre la página de un accesorio, con su fila desplegada.
+    fn show_device(&mut self, s: &Snapshot, key: &str) {
+        let Some(saved) = s.config.devices.get(key) else { return };
+        let page = match List::of(saved.kind) {
+            Some(List::Output) => Page::Output,
+            Some(List::Input) => Page::Mics,
+            Some(List::Display) => Page::Displays,
+            Some(List::Mouse) => Page::Mouse,
+            Some(List::Keyboard) => Page::Keyboard,
+            None => Page::Cameras,
+        };
+        self.tab = Tab::Accessories;
+        self.go(page);
+        self.alias = saved.alias.clone().unwrap_or_default();
+        (self.open, self.reveal) = (Some(key.to_string()), Some(key.to_string()));
     }
 
     pub fn go(&mut self, page: Page) {
@@ -266,7 +287,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             shell::show_window(self.hwnd, false);
             if !self.told_tray.swap(true, Ordering::Relaxed) {
-                shell::balloon("Sigo activo en la bandeja", "Para cerrar por completo, entra a Ajustes y elige Cerrar Initial.");
+                shell::notice("Sigo activo en la bandeja", "Para cerrar por completo, entra a Ajustes y elige Cerrar Initial.");
             }
         }
     }
@@ -286,6 +307,9 @@ impl eframe::App for App {
             ui.ctx().request_repaint();
         }
         let s = self.engine.snapshot();
+        if let Some(k) = shell::touched() {
+            self.show_device(&s, &k);
+        }
         Panel::left("lado")
             .exact_size(SIDE_W)
             .resizable(false)
@@ -381,6 +405,7 @@ mod tests {
             page: Page::Output,
             desk: Default::default(),
             open: None,
+            reveal: None,
             alias: String::new(),
             draft: None,
             done: None,
@@ -511,6 +536,28 @@ mod tests {
         // Sin nombre propio no hay nada que quitar.
         is(rename(None, "Sala", "Quitar"), None);
         is(rename(Some("Sala"), "fabrica", "Guardar"), None);
+    }
+
+    #[test]
+    fn a_notice_opens_its_device_and_brings_it_into_view() {
+        let keys: Vec<String> = (0..30).map(|i| format!("d{i}")).collect();
+        let (mut app, _rx, _) = app(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        (app.tab, app.page) = (Tab::Setup, Page::Desk);
+        let s = app.engine.snapshot();
+        app.show_device(&s, "olvidado");
+        assert_eq!(app.page, Page::Desk);
+        app.show_device(&s, "d29");
+        assert_eq!((app.tab, app.page, app.open.as_deref()), (Tab::Accessories, Page::Output, Some("d29")));
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut seen = false;
+        for i in 0..30 {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(i as f64 * 0.1), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
+            out.textures_delta.clear();
+            seen = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "d29" && c.clip_rect.contains(t.pos)));
+        }
+        assert!(seen);
     }
 
     fn drag(from: f32, to: f32) -> Vec<String> {

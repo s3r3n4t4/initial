@@ -176,6 +176,10 @@ struct Engine {
     /// Perfil que está puesto ahora, con su dueño.
     mouse_on: Option<(String, MouseProfile)>,
     layout_on: Option<(String, u64)>,
+    /// Audio que se acaba de conocer.
+    new_audio: BTreeSet<String>,
+    /// Salida y micrófono de las llamadas, antes de conectar algo nuevo.
+    calls_on: [Option<String>; 2],
     /// Algunos Bluetooth reponen su volumen al conectar: se aplica una segunda vez.
     volume_again: Vec<(Instant, String)>,
     mic_guards: HashMap<String, MuteGuard>,
@@ -209,6 +213,7 @@ pub fn start(store: Store, boot: bool, wake: Box<dyn Fn() + Send + Sync>) -> (Ha
             let mut last = seen.lock().unwrap_or_else(|e| e.into_inner());
             *last = Arc::new(Snapshot { mics_silent: false, ready: true, stopped: true, ..(**last).clone() });
             drop(last);
+            shell::set_busy(false);
             shell::balloon("Initial dejó de funcionar", "Ciérrala desde este ícono, con Salir, y vuelve a abrirla.");
             again();
         }
@@ -240,6 +245,8 @@ impl Engine {
             mouse_on: None,
             layout_on: None,
             volume_again: vec![],
+            new_audio: BTreeSet::new(),
+            calls_on: [None, None],
             mic_guards: HashMap::new(),
             tx,
             shared,
@@ -354,14 +361,24 @@ impl Engine {
         self.tamper == Some(Tamper::Unverified)
     }
 
+    /// Avisa de lo nuevo. Un dock trae varios a la vez: un solo aviso.
+    fn offer(&self, news: &[&Event]) {
+        match news {
+            [] => {}
+            [e] => shell::offer(&e.title, &format!("{} Toca aquí para configurarlo.", e.detail), e.key.clone()),
+            [e, ..] => {
+                let names: Vec<String> = news.iter().filter_map(|e| e.key.as_deref()).map(|k| self.cfg.title(k)).collect();
+                shell::offer(&format!("{} dispositivos de audio nuevos", news.len()), &format!("{}. Toca aquí para configurarlos.", names.join(", ")), e.key.clone());
+            }
+        }
+    }
+
     fn log(&mut self, events: Vec<Event>) {
         if events.is_empty() {
             return;
         }
-        for e in &events {
-            if !e.resolved || e.kind == EventKind::NewDevice {
-                shell::balloon(&e.title, &e.detail);
-            }
+        for e in events.iter().filter(|e| !e.resolved) {
+            shell::balloon(&e.title, &e.detail);
         }
         self.snap.events.splice(0..0, events);
         self.snap.events.truncate(200);
@@ -465,6 +482,7 @@ impl Engine {
         self.read_current();
         let now: BTreeSet<String> = self.snap.devices.iter().map(|d| d.key.clone()).collect();
         let fresh: BTreeSet<String> = now.difference(&self.active).cloned().collect();
+        self.new_audio.retain(|k| now.contains(k) && self.grace_until.iter().any(|t| Instant::now() < *t));
         for (until, tag) in self.grace_until.iter_mut().zip(["out:", "in:", "disp:"]) {
             if now.symmetric_difference(&self.active).any(|k| k.starts_with(tag)) {
                 *until = Instant::now() + GRACE;
@@ -505,9 +523,15 @@ impl Engine {
             self.save();
         }
         self.first_run = false;
-        self.log(f.events);
+        let applying = self.cfg.auto && !self.on_hold();
+        let news = logic::announce(&self.cfg, &self.snap.devices, &f.added, applying, win::now());
+        // El micrófono de unos audífonos puede llegar unos segundos después: ya se avisó de ellos.
+        let told = |e: &Event| self.new_audio.iter().any(|k| e.key.as_deref().is_some_and(|n| logic::same_device(k, n)));
+        self.offer(&news.iter().filter(|e| !told(e)).collect::<Vec<_>>());
+        self.new_audio.extend(f.added);
+        self.log(news.into_iter().chain(f.events).collect());
 
-        if self.cfg.auto && !self.on_hold() {
+        if applying {
             for k in &fresh {
                 self.apply_volume(k);
                 if self.snap.device(k).is_some_and(|d| d.conn == Conn::Bluetooth) {
@@ -543,13 +567,32 @@ impl Engine {
             return;
         }
         for (i, l) in [List::Output, List::Input, List::Display].into_iter().enumerate() {
-            let active: BTreeSet<String> = self.cfg.list(l).iter().filter(|k| self.active.contains(*k)).cloned().collect();
             let current = self.snap.current[i].clone();
             let grace = Instant::now() < self.grace_until[i];
-            let Some(k) = self.trackers[i].step(&active, current.as_deref(), self.cfg.list(l), self.cfg.auto, grace) else { continue };
-            self.activate(i, &k);
+            if let Some(k) = self.trackers[i].step(&self.active, current.as_deref(), self.cfg.list(l), self.cfg.auto, grace) {
+                self.activate(i, &k);
+            }
         }
+        self.keep_calls();
         self.apply_input();
+    }
+
+    /// Windows también le da las llamadas a lo nuevo que se conecta: se regresan a donde estaban.
+    fn keep_calls(&mut self) {
+        let Some(a) = &self.audio else { return };
+        for (i, input) in [false, true].into_iter().enumerate() {
+            let now = a.default_id(input, true);
+            let taken = self.snap.devices.iter().any(|d| Some(&d.sys_id) == now.as_ref() && self.new_audio.contains(&d.key));
+            if !taken {
+                self.calls_on[i] = now;
+                continue;
+            }
+            let back = if self.cfg.calls { a.default_id(input, false) } else { self.calls_on[i].clone() };
+            let connected = |id: &String| self.snap.devices.iter().any(|d| d.sys_id == *id);
+            if let Some(id) = back.filter(connected).filter(|b| self.cfg.auto && Some(b) != now.as_ref()) {
+                let _ = a.set_calls(&id);
+            }
+        }
     }
 
     fn activate(&mut self, i: usize, key: &str) {
@@ -700,7 +743,12 @@ impl Engine {
             return;
         }
         self.snap.running = true;
-        self.snap.run.clear();
+        // Desde ya: si algo falla antes de empezar, que cuenten como pendientes.
+        self.snap.run = self.cfg.setup.apps.iter().map(|a| (a.id, RunState::Waiting)).collect();
+        shell::set_busy(true);
+        if boot {
+            shell::notice(&setup::opening(self.cfg.setup.apps.len()), "Te aviso cuando estén en su lugar.");
+        }
         let (apps, tx) = (self.cfg.setup.apps.clone(), self.tx.clone());
         std::thread::spawn(move || {
             desktop::init_shell_thread();
@@ -714,19 +762,22 @@ impl Engine {
         });
     }
 
-    /// Al iniciar sesión la ventana está oculta: lo que no salió bien se avisa en la bandeja.
+    /// Al iniciar sesión la ventana está oculta: el resultado se avisa en la bandeja.
     fn setup_ended(&mut self, boot: bool) {
         self.snap.running = false;
-        let bad: Vec<String> = self
-            .cfg
-            .setup
-            .apps
-            .iter()
-            .filter(|a| self.snap.run.get(&a.id).is_some_and(|r| matches!(r, RunState::NoWindow | RunState::Denied | RunState::Moved)))
-            .map(|a| self.cfg.setup.title(a))
-            .collect();
-        if boot && !bad.is_empty() {
+        shell::set_busy(false);
+        if !boot {
+            return;
+        }
+        let apps = &self.cfg.setup.apps;
+        let state = |a: &StartApp| self.snap.run.get(&a.id);
+        let bad: Vec<String> = apps.iter().filter(|a| state(a).is_some_and(|r| *r != RunState::Done)).map(|a| self.cfg.setup.title(a)).collect();
+        // Si la lista cambió mientras tanto, el usuario está en la app y ahí lo ve.
+        let done = apps.iter().filter(|a| state(a).is_some()).count();
+        if !bad.is_empty() {
             shell::balloon("Initial Setup terminó con pendientes", &format!("Revisa en la app: {}.", bad.join(", ")));
+        } else if done > 0 && done == apps.len() {
+            shell::notice(&setup::ready(done), "Initial ya no moverá tus ventanas.");
         }
     }
 
@@ -814,8 +865,11 @@ impl Engine {
                         self.snap.sound = Some((k.clone(), SoundTest::Silent));
                     }
                 }
-                // La siguiente revisión lo ve como una elección manual y la respeta.
-                self.grace_until[i] = Instant::now();
+                if self.snap.current[i].as_deref() == Some(k.as_str()) {
+                    self.trackers[i].choose(&k);
+                }
+                // Si acaba de conectarse, usarlo para llamadas ya no es cosa de Windows.
+                self.new_audio.remove(&k);
                 self.apply();
             }
             Cmd::SearchUpdates { online } => {

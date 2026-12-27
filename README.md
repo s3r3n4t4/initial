@@ -16,7 +16,23 @@ Descarga la versión más reciente en [Releases](https://github.com/s3r3n4t4/ini
 
 Soporte: [@salazarparis en X](https://x.com/salazarparis).
 
+## Requisitos
+
+- Windows 11 o Windows 10, de 64 bits (x64).
+- Un driver de video con OpenGL, como el que traen casi todas las PC.
+- No necesita permisos de administrador ni instalar nada más.
+
+Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no la hemos comprobado: si la usas ahí, cuéntanos en [X](https://x.com/salazarparis). No funciona en Windows 7, 8 ni de 32 bits.
+
 ## Versiones
+
+### 0.3.2
+
+- **Avisos al iniciar la PC:** uno cuando empieza a abrir tus programas y otro cuando ya están en su lugar.
+- **Audio nuevo sin sorpresas:** unas bocinas, audífonos o un micrófono nuevos quedan al final de tu lista y no cambian por dónde escuchas o hablas, tampoco en llamadas.
+- **Aviso de dispositivo nuevo:** al tocarlo, abre sus opciones.
+- **Tu elección se respeta:** si eliges un dispositivo a mano, conectar otros no lo cambia, salvo el que va primero en tu lista.
+- **Ícono de Initial en los avisos:** el de advertencia queda solo para lo que debes revisar.
 
 ### 0.3.1
 

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -58,17 +59,41 @@ struct Tray {
     taskbar_created: u32,
 }
 
+struct Note {
+    title: String,
+    text: String,
+    warning: bool,
+    /// Accesorio que se abre al tocarlo.
+    device: Option<String>,
+}
+
+/// Accesorio del último aviso, y el que el usuario tocó.
+static SHOWN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+static TOUCHED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Accesorio del aviso que el usuario acaba de tocar.
+pub fn touched() -> Option<String> {
+    TOUCHED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 thread_local!(static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static AUTO: AtomicBool = AtomicBool::new(true);
 static MIC: AtomicBool = AtomicBool::new(false);
+static BUSY: AtomicBool = AtomicBool::new(false);
 /// Avisos por mostrar. Van aquí y no dentro del mensaje: cualquier programa puede mandar uno falso.
-static NOTES: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
+static NOTES: Mutex<VecDeque<Note>> = Mutex::new(VecDeque::new());
 /// Al iniciar sesión la barra puede tardar en aceptar el ícono: se insiste.
 const RETRY: usize = 1;
 
 fn tip() -> &'static str {
-    if MIC.load(Ordering::Relaxed) { "Initial: micrófonos bloqueados" } else { "Initial" }
+    if BUSY.load(Ordering::Relaxed) {
+        "Initial: acomodando tus programas"
+    } else if MIC.load(Ordering::Relaxed) {
+        "Initial: micrófonos bloqueados"
+    } else {
+        "Initial"
+    }
 }
 
 fn data(t: &Tray) -> NOTIFYICONDATAW {
@@ -99,22 +124,34 @@ fn show_icon(t: &Tray) {
     }
 }
 
-fn next_note() -> Option<(String, String)> {
+fn next_note() -> Option<Note> {
     NOTES.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
 }
 
 fn show_notes(t: &Tray) {
-    while let Some((title, text)) = next_note() {
+    while let Some(note) = next_note() {
         let mut d = data(t);
         d.uFlags = NIF_INFO;
-        d.dwInfoFlags = NIIF_WARNING;
-        copy(&mut d.szInfoTitle, &title);
-        copy(&mut d.szInfo, &text);
+        if note.warning {
+            d.dwInfoFlags = NIIF_WARNING;
+        } else {
+            (d.dwInfoFlags, d.hBalloonIcon) = (NIIF_USER, t.icon);
+        }
+        copy(&mut d.szInfoTitle, &note.title);
+        copy(&mut d.szInfo, &note.text);
         if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) }.as_bool() {
             // Todavía no hay ícono: espera a que lo haya.
-            NOTES.lock().unwrap_or_else(|e| e.into_inner()).push_front((title, text));
+            NOTES.lock().unwrap_or_else(|e| e.into_inner()).push_front(note);
             unsafe { SetTimer(Some(t.hwnd), RETRY, 2000, None) };
             return;
+        }
+        // Windows no dice cuál aviso se tocó. Uno normal no borra el accesorio de hace un momento;
+        // una advertencia sí, para no llevar a otro lado.
+        let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(d) = note.device {
+            *shown = Some((d, Instant::now()));
+        } else if note.warning || shown.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(60)) {
+            *shown = None;
         }
     }
 }
@@ -131,7 +168,11 @@ fn run(a: TrayAction) {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         MSG_ICON => match lp.0 as u32 {
-            WM_LBUTTONUP | NIN_BALLOONUSERCLICK => run(TrayAction::Open),
+            WM_LBUTTONUP => run(TrayAction::Open),
+            NIN_BALLOONUSERCLICK => {
+                *TOUCHED.lock().unwrap_or_else(|e| e.into_inner()) = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).take().map(|s| s.0);
+                run(TrayAction::Open)
+            }
             WM_RBUTTONUP | WM_CONTEXTMENU => unsafe { menu(hwnd) },
             _ => {}
         },
@@ -236,17 +277,43 @@ fn window() -> Option<HWND> {
 /// Estado que muestra el menú de la bandeja.
 pub fn set_state(auto: bool, mic_block: bool) {
     AUTO.store(auto, Ordering::Relaxed);
-    if MIC.swap(mic_block, Ordering::Relaxed) != mic_block
-        && let Some(h) = window()
-    {
+    if MIC.swap(mic_block, Ordering::Relaxed) != mic_block {
+        refresh_tip();
+    }
+}
+
+/// Mientras abre y acomoda programas, el ícono lo dice.
+pub fn set_busy(busy: bool) {
+    if BUSY.swap(busy, Ordering::Relaxed) != busy {
+        refresh_tip();
+    }
+}
+
+fn refresh_tip() {
+    if let Some(h) = window() {
         let _ = unsafe { PostMessageW(Some(h), MSG_TIP, WPARAM(0), LPARAM(0)) };
     }
 }
 
+/// Algo que revisar.
 pub fn balloon(title: &str, text: &str) {
+    add_note(title, text, true, None);
+}
+
+/// Una buena noticia: sale con el ícono de la app y no como advertencia.
+pub fn notice(title: &str, text: &str) {
+    add_note(title, text, false, None);
+}
+
+/// Como `notice`, y al tocarla la app abre ese accesorio.
+pub fn offer(title: &str, text: &str, device: Option<String>) {
+    add_note(title, text, false, device);
+}
+
+fn add_note(title: &str, text: &str, warning: bool, device: Option<String>) {
     {
         let mut n = NOTES.lock().unwrap_or_else(|e| e.into_inner());
-        n.push_back((title.into(), text.into()));
+        n.push_back(Note { title: title.into(), text: text.into(), warning, device });
         // Sin ícono, los más viejos ya no dicen nada útil.
         while n.len() > 10 {
             n.pop_front();

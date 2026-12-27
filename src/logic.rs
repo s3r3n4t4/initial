@@ -30,19 +30,17 @@ pub fn rank(kind: Kind, conn: Conn) -> u8 {
 /// Lo integrado en la PC, que es solo un respaldo.
 const BUILT_IN: u8 = 3;
 
-/// Unos audífonos, bocinas o un micrófono que se conectan a propósito van antes que los integrados.
+/// De lo que Windows ya recordaba, los audífonos, bocinas y micrófonos que se conectan a propósito van antes que los integrados.
 fn over_built_in(kind: Kind, conn: Conn) -> bool {
     matches!(List::of(kind), Some(List::Output | List::Input)) && rank(kind, conn) <= 1
 }
 
 /// Agrega un accesorio nuevo según su tipo, sin quitarle el primer lugar al actual.
-/// `over_built_in`: salvo que el primero sea el audio integrado.
-pub fn insert_new(list: &mut Vec<String>, key: &str, r: u8, over_built_in: bool, rank_of: impl Fn(&str) -> u8) {
+pub fn insert_new(list: &mut Vec<String>, key: &str, r: u8, rank_of: impl Fn(&str) -> u8) {
     if list.iter().any(|k| k == key) {
         return;
     }
-    let first = usize::from(!(over_built_in && list.first().is_some_and(|k| rank_of(k) == BUILT_IN)));
-    let at = list.iter().skip(first).position(|k| rank_of(k) > r).map_or(list.len(), |i| i + first);
+    let at = list.iter().skip(1).position(|k| rank_of(k) > r).map_or(list.len(), |i| i + 1);
     list.insert(at, key.to_string());
 }
 
@@ -150,6 +148,8 @@ pub struct Tracker {
     active: BTreeSet<String>,
     expected: Option<String>,
     manual: bool,
+    /// Lo que eligió a mano, para regresar a él si Windows lo cambia al conectar algo.
+    chosen: Option<String>,
 }
 
 impl Tracker {
@@ -157,6 +157,13 @@ impl Tracker {
     pub fn reset(&mut self) {
         self.expected = None;
         self.manual = false;
+        self.chosen = None;
+    }
+
+    /// El usuario lo eligió desde la app.
+    pub fn choose(&mut self, key: &str) {
+        self.manual = true;
+        self.chosen = Some(key.to_string());
     }
 
     pub fn manual(&self) -> bool {
@@ -167,32 +174,47 @@ impl Tracker {
     /// `grace`: acaba de conectarse algo, así que un cambio ajeno lo hizo Windows.
     pub fn step(
         &mut self,
-        active: &BTreeSet<String>,
+        connected: &BTreeSet<String>,
         current: Option<&str>,
         order: &[String],
         auto: bool,
         grace: bool,
     ) -> Option<String> {
-        if *active != self.active {
-            self.active = active.clone();
+        let active: BTreeSet<String> = order.iter().filter(|k| connected.contains(*k)).cloned().collect();
+        let first = order.iter().find(|k| active.contains(*k));
+        if self.chosen.as_ref().is_some_and(|c| !connected.contains(c)) {
             self.reset();
+        }
+        if active != self.active {
+            // Lo elegido a mano dura mientras siga conectado y no llegue otro que vaya primero.
+            // Puede no estar en la lista: los virtuales se ocultan, y también se respetan.
+            let arrived = first.is_some_and(|k| !self.active.contains(k));
+            if self.chosen.is_none() || arrived {
+                self.reset();
+            }
+            self.active = active;
         }
         if !auto {
             self.reset();
             return None;
         }
-        let want = order.iter().find(|k| active.contains(*k)).cloned()?;
+        let want = first.cloned()?;
         // Volver al primero de la lista termina la elección a mano, sin importar desde dónde se hizo.
         if current == Some(want.as_str()) {
+            self.reset();
             self.expected = Some(want);
-            self.manual = false;
             return None;
         }
         if self.manual {
+            if grace && self.chosen.is_some() && self.chosen.as_deref() != current {
+                return self.chosen.clone();
+            }
+            self.chosen = current.map(str::to_string);
             return None;
         }
         if self.expected.as_ref() == Some(&want) && !grace {
             self.manual = true;
+            self.chosen = current.map(str::to_string);
             return None;
         }
         self.expected = Some(want.clone());
@@ -341,11 +363,58 @@ pub fn filetime_secs(ft: u64) -> u64 {
 pub struct Findings {
     pub events: Vec<Event>,
     pub dirty: bool,
+    /// Bocinas, audífonos y micrófonos que la app no conocía.
+    pub added: Vec<String>,
 }
 
 /// Aparato físico detrás de una clave: "kbd:usb:1:2" → "usb:1:2".
 fn physical(key: &str) -> &str {
     key.split_once(':').map_or(key, |k| k.1)
+}
+
+/// Dos dispositivos de audio que son el mismo aparato.
+pub fn same_device(a: &str, b: &str) -> bool {
+    physical(base(a)) == physical(base(b))
+}
+
+/// Un aviso por aparato: unos audífonos con micrófono son dos dispositivos para Windows.
+/// `applying`: la app está aplicando las listas, así que puede prometer que nada cambió.
+pub fn announce(cfg: &Config, devices: &[Device], added: &[String], applying: bool, ts: u64) -> Vec<Event> {
+    let mut found: BTreeMap<&str, Vec<&Device>> = BTreeMap::new();
+    for d in devices.iter().filter(|d| added.contains(&d.key)) {
+        // En el jack, Windows no dice que la salida y el micrófono son del mismo aparato.
+        let which = if d.conn == Conn::Jack { "jack" } else { physical(base(&d.key)) };
+        found.entry(which).or_default().push(d);
+    }
+    // Lo que ya estaba conectado y sirve para lo mismo.
+    let others = |d: &Device| devices.iter().filter(|o| List::of(o.kind) == List::of(d.kind) && !added.contains(&o.key)).collect::<Vec<_>>();
+    let listed = |o: &&Device| List::of(o.kind).is_some_and(|l| cfg.list(l).contains(&o.key));
+    let mut events = vec![];
+    for mut ds in found.into_values() {
+        ds.sort_by_key(|d| List::of(d.kind) != Some(List::Output));
+        let mut kinds: Vec<String> = ds.iter().map(|d| d.kind.label().to_lowercase()).collect();
+        kinds.dedup();
+        let mut what = kinds.join(" y ");
+        if let Some(first) = what.chars().next() {
+            what.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
+        }
+        let result = if applying && ds.iter().all(|d| others(d).iter().any(listed)) {
+            "Quedó al final de tu lista, sin cambiar lo que usas."
+        } else if applying && ds.iter().all(|d| others(d).is_empty()) {
+            "Ya está en uso, porque no hay otro conectado."
+        } else {
+            "Quedó al final de tu lista."
+        };
+        events.push(Event {
+            ts,
+            kind: EventKind::NewDevice,
+            title: format!("Nuevo: {}", ds[0].name),
+            detail: format!("{what} por {}. {result}", ds[0].conn.label()),
+            key: Some(ds[0].key.clone()),
+            resolved: true,
+        });
+    }
+    events
 }
 
 /// Registra accesorios nuevos, detecta cambios de driver y teclados o mouse desconocidos.
@@ -366,20 +435,17 @@ pub fn review(cfg: &mut Config, devices: &[Device], fresh: &BTreeSet<String>, cu
             && wanted
             && !cfg.list(l).contains(&d.key)
         {
-            let ranks: BTreeMap<String, u8> = cfg.devices.iter().map(|(k, s)| (k.clone(), rank(s.kind, s.conn))).collect();
-            insert_new(cfg.list_mut(l), &d.key, rank(d.kind, d.conn), !first_run && over_built_in(d.kind, d.conn), |k| ranks.get(k).copied().unwrap_or(0));
-            f.dirty = true;
-            if !first_run && !known && matches!(l, List::Output | List::Input) {
-                let at = cfg.list(l).iter().position(|k| *k == d.key).unwrap_or(0) + 1;
-                f.events.push(Event {
-                    ts,
-                    kind: EventKind::NewDevice,
-                    title: format!("Nuevo: {}", d.name),
-                    detail: format!("{} por {}. Quedó en el lugar {at} de la lista.", d.kind.label(), d.conn.label()),
-                    key: Some(d.key.clone()),
-                    resolved: true,
-                });
+            if !first_run && matches!(l, List::Output | List::Input) {
+                // Al final: conectar algo nuevo no cambia por dónde se escucha ni se habla.
+                cfg.list_mut(l).push(d.key.clone());
+                if !known {
+                    f.added.push(d.key.clone());
+                }
+            } else {
+                let ranks: BTreeMap<String, u8> = cfg.devices.iter().map(|(k, s)| (k.clone(), rank(s.kind, s.conn))).collect();
+                insert_new(cfg.list_mut(l), &d.key, rank(d.kind, d.conn), |k| ranks.get(k).copied().unwrap_or(0));
             }
+            f.dirty = true;
         }
         match cfg.devices.get_mut(&d.key) {
             Some(s) => {
@@ -523,14 +589,46 @@ mod tests {
     }
 
     #[test]
-    fn respects_manual_choice_until_devices_change() {
+    fn a_manual_choice_survives_other_devices() {
         let mut t = Tracker::default();
         let o = order(&["a", "b"]);
         t.step(&set(&["a", "b"]), Some("a"), &o, true, false);
         assert_eq!(t.step(&set(&["a", "b"]), Some("b"), &o, true, false), None);
         assert!(t.manual());
         assert_eq!(t.step(&set(&["a", "b"]), Some("b"), &o, true, false), None);
-        assert_eq!(t.step(&set(&["a", "b", "c"]), Some("b"), &o, true, true), Some("a".into()));
+        // Llega uno nuevo, al final de la lista, y Windows se pasa a él: se regresa a lo elegido.
+        let (o, on) = (order(&["a", "b", "c"]), set(&["a", "b", "c"]));
+        assert_eq!(t.step(&on, Some("c"), &o, true, true), Some("b".into()));
+        assert_eq!(t.step(&on, Some("b"), &o, true, true), None);
+        // Tampoco cambia al desconectar otro. Al volver el primero, sí.
+        assert_eq!(t.step(&set(&["b", "c"]), Some("b"), &order(&["a", "c", "b"]), true, true), None);
+        assert!(t.manual());
+        assert_eq!(t.step(&on, Some("b"), &o, true, true), Some("a".into()));
+        assert!(!t.manual());
+    }
+
+    #[test]
+    fn a_hidden_virtual_device_chosen_by_hand_is_kept() {
+        let mut t = Tracker::default();
+        t.step(&set(&["a", "sonar"]), Some("a"), &order(&["a"]), true, true);
+        assert_eq!(t.step(&set(&["a", "sonar"]), Some("sonar"), &order(&["a"]), true, false), None);
+        // Se conecta uno nuevo y Windows se pasa a él.
+        let on = set(&["a", "sonar", "n"]);
+        assert_eq!(t.step(&on, Some("n"), &order(&["a", "n"]), true, true), Some("sonar".into()));
+        assert_eq!(t.step(&on, Some("sonar"), &order(&["a", "n"]), true, true), None);
+        assert_eq!(t.step(&set(&["a", "n"]), Some("n"), &order(&["a", "n"]), true, true), Some("a".into()));
+    }
+
+    #[test]
+    fn a_manual_choice_ends_when_it_is_disconnected() {
+        let mut t = Tracker::default();
+        let o = order(&["a", "b", "c"]);
+        t.step(&set(&["a", "b", "c"]), Some("a"), &o, true, true);
+        // Elegido desde la app justo después de conectarlo.
+        t.choose("c");
+        assert_eq!(t.step(&set(&["a", "b", "c"]), Some("c"), &o, true, true), None);
+        assert!(t.manual());
+        assert_eq!(t.step(&set(&["a", "b"]), Some("b"), &o, true, true), Some("a".into()));
         assert!(!t.manual());
     }
 
@@ -578,10 +676,10 @@ mod tests {
     fn new_device_never_takes_first_place() {
         let ranks = |k: &str| if k.starts_with('v') { 4 } else if k.starts_with('h') { 0 } else { 2 };
         let mut l = order(&["v1"]);
-        insert_new(&mut l, "h1", 0, true, ranks);
-        insert_new(&mut l, "m1", 2, false, ranks);
-        insert_new(&mut l, "h2", 0, true, ranks);
-        insert_new(&mut l, "h2", 0, true, ranks);
+        insert_new(&mut l, "h1", 0, ranks);
+        insert_new(&mut l, "m1", 2, ranks);
+        insert_new(&mut l, "h2", 0, ranks);
+        insert_new(&mut l, "h2", 0, ranks);
         assert_eq!(l, order(&["v1", "h1", "h2", "m1"]));
     }
 
@@ -782,8 +880,43 @@ mod review_tests {
         review(&mut c, &d, &all(&d), &[Some("out:tele".into())], true, 1);
         d.push(dev("out:nuevo", Kind::Headphones, Conn::Bluetooth));
         let f = review(&mut c, &d, &BTreeSet::from(["out:nuevo".into()]), &[], false, 2);
-        assert_eq!(f.events[0].kind, EventKind::NewDevice);
+        assert_eq!(f.added, ["out:nuevo"]);
         assert_eq!(c.output, ["out:tele", "out:auricular", "out:nuevo"]);
+        // En pausa o sin revisar la configuración, no se promete que nada cambió.
+        assert!(announce(&c, &d, &f.added, true, 2)[0].detail.ends_with("sin cambiar lo que usas."));
+        assert!(announce(&c, &d, &f.added, false, 2)[0].detail.ends_with("Quedó al final de tu lista."));
+    }
+
+    #[test]
+    fn new_audio_goes_last_even_after_the_built_in_one() {
+        let mut c = Config::default();
+        let mut d = vec![dev("out:pc", Kind::Speakers, Conn::Internal), dev("out:tele", Kind::MonitorAudio, Conn::Hdmi), dev("in:pc", Kind::Microphone, Conn::Internal)];
+        review(&mut c, &d, &all(&d), &[Some("out:pc".into())], true, 1);
+        d.push(dev("out:usb:1:2:3", Kind::Headphones, Conn::Usb));
+        d.push(dev("in:usb:1:2:5", Kind::Microphone, Conn::Usb));
+        let f = review(&mut c, &d, &all(&d), &[], false, 2);
+        assert_eq!((c.output.last().unwrap().as_str(), c.input.last().unwrap().as_str()), ("out:usb:1:2:3", "in:usb:1:2:5"));
+        // Es un solo aparato: un solo aviso, que lleva a la salida.
+        let told = announce(&c, &d, &f.added, true, 2);
+        assert_eq!((told.len(), told[0].kind, told[0].key.as_deref()), (1, EventKind::NewDevice, Some("out:usb:1:2:3")));
+        assert_eq!(told[0].detail, "Audífonos y micrófono por USB. Quedó al final de tu lista, sin cambiar lo que usas.");
+        // Si el micrófono llega después que la salida, se reconoce que es el mismo.
+        assert!(same_device("out:usb:1:2:3", "in:usb:1:2:5") && !same_device("out:usb:1:2:3", "in:usb:1:9:5"));
+        // Por el jack, cada parte tiene su propia clave.
+        let jack = [dev("out:realtek:frontal:3", Kind::Headphones, Conn::Jack), dev("in:realtek:entrada:5", Kind::Microphone, Conn::Jack)];
+        assert_eq!(announce(&c, &jack, &jack.each_ref().map(|d| d.key.clone()), true, 2).len(), 1);
+    }
+
+    #[test]
+    fn a_new_device_is_used_only_when_there_is_no_other() {
+        let mut c = Config::default();
+        review(&mut c, &[], &BTreeSet::new(), &[], true, 1);
+        let d = vec![dev("out:nuevo", Kind::Headphones, Conn::Jack)];
+        let f = review(&mut c, &d, &all(&d), &[], false, 2);
+        assert!(announce(&c, &d, &f.added, true, 2)[0].detail.ends_with("Ya está en uso, porque no hay otro conectado."));
+        // Hay otro, pero virtual y oculto: puede ser el elegido.
+        let with = [d[0].clone(), dev("out:sonar", Kind::Headphones, Conn::Virtual)];
+        assert!(announce(&c, &with, &f.added, true, 2)[0].detail.ends_with("Quedó al final de tu lista."));
     }
 
     #[test]
@@ -799,14 +932,13 @@ mod review_tests {
         assert!(!c.output.contains(&"out:virtual".to_string()));
     }
 
-    /// Una laptop: las bocinas y el micrófono integrados son solo un respaldo.
+    /// Una laptop: lo que Windows ya recordaba va antes que lo integrado; lo nuevo, siempre al final.
     #[test]
-    fn built_in_audio_gives_way_to_what_is_plugged_in() {
+    fn plugging_something_new_into_a_laptop_changes_nothing() {
         let mut c = Config::default();
         let mut d = vec![dev("out:integradas", Kind::Speakers, Conn::Internal), dev("in:integrado", Kind::Microphone, Conn::Internal), dev("disp:panel", Kind::Display, Conn::Internal)];
         let now = [Some("out:integradas".to_string()), Some("in:integrado".to_string()), Some("disp:panel".to_string())];
         review(&mut c, &d, &all(&d), &now, true, 1);
-        // Los que Windows ya recordaba, también.
         let past = |key: &str, kind| Past { device: dev(key, kind, Conn::Bluetooth), seen: Some(1) };
         add_past(&mut c, vec![past("out:bt:AAAAAAAAAAAA:1", Kind::Headphones)]);
         assert_eq!(c.output, ["out:bt:AAAAAAAAAAAA:1", "out:integradas"]);
@@ -815,8 +947,8 @@ mod review_tests {
         d.push(dev("out:tele", Kind::MonitorAudio, Conn::Hdmi));
         d.push(dev("disp:tele", Kind::Display, Conn::Hdmi));
         review(&mut c, &d, &all(&d), &now, false, 2);
-        assert_eq!(c.output, ["out:bt:AAAAAAAAAAAA:1", "out:usb", "out:tele", "out:integradas"]);
-        assert_eq!(c.input, ["in:usb", "in:integrado"]);
+        assert_eq!(c.output, ["out:bt:AAAAAAAAAAAA:1", "out:integradas", "out:usb", "out:tele"]);
+        assert_eq!(c.input, ["in:integrado", "in:usb"]);
         // La pantalla principal no cambia sola por conectar un monitor.
         assert_eq!(c.display, ["disp:panel", "disp:tele"]);
     }

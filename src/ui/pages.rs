@@ -61,7 +61,7 @@ impl App {
         if !s.config.auto {
             text(ui, "La prioridad automática está en pausa. Nada cambiará solo.", W::Regular, 17.0, BODY);
         } else if s.manual[i] {
-            text(ui, "Lo elegiste a mano. Se respeta hasta que conectes o desconectes algo.", W::Regular, 17.0, BODY);
+            text(ui, "Lo elegiste a mano. Se respeta hasta que lo desconectes o conectes uno que vaya primero en tu lista.", W::Regular, 17.0, BODY);
             if primary(ui, "Volver a la prioridad").clicked()
                 && let Some(k) = s.config.list(l).iter().find(|k| s.device(k).is_some())
             {

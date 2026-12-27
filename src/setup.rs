@@ -236,6 +236,16 @@ pub struct Win {
     pub resizable: bool,
 }
 
+/// Aviso al empezar a abrir los programas.
+pub fn opening(programs: usize) -> String {
+    if programs == 1 { "Abriendo tu programa".into() } else { format!("Abriendo tus {programs} programas") }
+}
+
+/// Aviso cuando todos quedaron en su lugar.
+pub fn ready(programs: usize) -> String {
+    if programs == 1 { "Listo: tu programa está en su lugar".into() } else { format!("Listo: tus {programs} programas están en su lugar") }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RunState {
     Waiting,
@@ -409,6 +419,14 @@ mod tests {
     }
     fn win(exe: &str, id: &str) -> Win {
         Win { exe: exe.into(), app_id: id.into(), area: Area::new(100, 100, 800, 600), resizable: true, ..Default::default() }
+    }
+
+    #[test]
+    fn startup_notices_fit_in_a_windows_notification() {
+        assert_eq!((opening(1).as_str(), opening(8).as_str()), ("Abriendo tu programa", "Abriendo tus 8 programas"));
+        assert_eq!((ready(1).as_str(), ready(8).as_str()), ("Listo: tu programa está en su lugar", "Listo: tus 8 programas están en su lugar"));
+        // Windows corta los títulos de más de 63 letras.
+        assert!(ready(100).chars().count() < 64);
     }
 
     #[test]

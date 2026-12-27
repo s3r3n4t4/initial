@@ -6,7 +6,7 @@ Antes se llamaba Accesories Gateway.
 - **Initial Setup** (tab "Setup"): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
 - **Initial Accesories** (tab "Accesories"): qué accesorios están conectados, cuál se usa primero y con qué configuración.
 
-Estado: 0.3.1, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
+Estado: 0.3.2, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
 
 ## Initial Setup
 
@@ -16,6 +16,7 @@ Estado: 0.3.1, publicada. Las reglas de privacidad y seguridad de abajo aplican 
 - Cada programa puede abrir normal, maximizado o minimizado.
 - "Usar lo que tengo abierto" copia las ventanas actuales. "Probar ahora" abre lo que falte y acomoda todo.
 - Al iniciar sesión abre los programas, espera su ventana y la acomoda. Vigila cada una hasta 9 segundos, porque algunas se mueven solas al abrir, y después no la vuelve a tocar.
+- Al iniciar sesión avisa dos veces: cuando empieza a abrir los programas y cuando todos quedaron en su lugar. Si alguno no pudo, el segundo aviso dice cuál. Solo lo que hay que revisar lleva ícono de advertencia.
 - Si un programa ya inicia con Windows (por el registro, la carpeta Inicio o la Tienda), espera su ventana hasta 30 segundos antes de abrirlo.
 - Si un monitor no está conectado, sus programas van al principal y el lugar guardado se conserva.
 - Si la configuración cambió fuera de la app, al iniciar sesión no abre nada hasta que el usuario lo revise. Si además falta la copia protegida, tampoco lo hace con "Probar ahora".
@@ -53,7 +54,7 @@ Al aplicar el volumen fijado de una bocina o audífono también se quita su sile
 
 En todos: si están conectados, versión del driver y si Windows Update ofrece una más reciente.
 
-El audio integrado de la laptop es solo un respaldo: unos audífonos, bocinas o un micrófono nuevos quedan antes que él. Fuera de ese caso, un accesorio nuevo nunca toma el primer lugar.
+Unas bocinas, audífonos o un micrófono nuevos quedan al final de su lista: conectarlos no cambia por dónde se escucha ni se habla, tampoco en llamadas. Solo se usan de inmediato si no hay otro conectado. Un aviso lo dice y, al tocarlo, abre ese dispositivo para configurarlo. En las demás listas, lo nuevo nunca toma el primer lugar.
 
 ### Conexiones
 
@@ -66,7 +67,7 @@ El audio integrado de la laptop es solo un respaldo: unos audífonos, bocinas o 
 ### Comportamiento
 
 - Salida, micrófono y pantalla principal tienen listas de prioridad separadas.
-- Si el usuario cambia de dispositivo a mano, se respeta hasta que se conecte o desconecte algo de esa misma lista.
+- Si el usuario cambia de dispositivo a mano, se respeta hasta que lo desconecte o conecte otro que vaya primero en esa lista.
 - Al conectar un dock, la app espera a que aparezcan todos sus accesorios antes de decidir.
 
 ### Privacidad y seguridad

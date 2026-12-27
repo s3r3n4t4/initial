@@ -144,6 +144,11 @@ impl App {
             });
         }
         ui.painter().hline(rect.x_range(), ui.min_rect().bottom(), Stroke::new(1.0, LINE));
+        if self.reveal.as_deref() == Some(key) {
+            self.reveal = None;
+            ui.scroll_to_rect(Rect::from_min_max(rect.min, pos2(rect.right(), ui.min_rect().bottom())), None);
+            ui.ctx().request_repaint();
+        }
         (rect, g.drag_stopped())
     }
 

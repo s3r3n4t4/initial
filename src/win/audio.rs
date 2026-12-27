@@ -180,7 +180,12 @@ impl Audio {
         Ok(())
     }
 
-    /// Cambia un solo uso del dispositivo. Sirve para probar sin tocar la música.
+    /// Solo para llamadas, sin tocar lo demás.
+    pub fn set_calls(&self, id: &str) -> Result<()> {
+        self.set_default_role(id, eCommunications)
+    }
+
+    /// Cambia un solo uso del dispositivo, sin tocar los demás.
     pub fn set_default_role(&self, id: &str, role: ERole) -> Result<()> {
         unsafe {
             let policy: IPolicyConfig = CoCreateInstance(&POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)?;
