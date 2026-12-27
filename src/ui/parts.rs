@@ -1,0 +1,393 @@
+//! Piezas reutilizables de la interfaz.
+use super::theme::*;
+use crate::model::Kind;
+use eframe::egui::{self, text::LayoutJob, *};
+use std::sync::Arc;
+
+/// Una línea de texto que se corta con "…" si no cabe.
+pub fn line(p: &Painter, text: &str, f: FontId, color: Color32, spacing: f32, max: f32) -> Arc<Galley> {
+    let mut j = LayoutJob::single_section(text.into(), TextFormat { font_id: f, color, extra_letter_spacing: spacing, ..Default::default() });
+    j.wrap.max_width = max.max(10.0);
+    j.wrap.max_rows = 1;
+    j.wrap.break_anywhere = true;
+    p.layout_job(j)
+}
+
+/// Nombre de una fila, centrado en `c`. Con `under`, un segundo renglón gris aclara qué es.
+/// Devuelve si algo no cupo.
+pub fn row_name(p: &Painter, x: f32, c: f32, name: &str, under: Option<&str>, ink: Color32, wide: f32) -> bool {
+    let t = line(p, name, font(W::Semi, if under.is_some() { 14.0 } else { 14.5 }), ink, -0.3, wide);
+    let u = under.map(|u| line(p, u, font(W::Regular, 12.5), MUTED, 0.0, wide));
+    let cut = t.elided || u.as_ref().is_some_and(|u| u.elided);
+    let high = t.size().y;
+    let top = c - (high + u.as_ref().map_or(0.0, |u| u.size().y)) / 2.0;
+    put(p, pos2(x, top), t);
+    if let Some(u) = u {
+        put(p, pos2(x, top + high), u);
+    }
+    cut
+}
+
+pub fn put(p: &Painter, pos: Pos2, g: Arc<Galley>) -> f32 {
+    let w = g.size().x;
+    p.galley(pos, g, INK);
+    w
+}
+
+pub fn text(ui: &mut Ui, s: impl Into<String>, w: W, size: f32, color: Color32) -> Response {
+    ui.add(Label::new(RichText::new(s).font(font(w, size)).color(color)).wrap())
+}
+
+pub fn muted(ui: &mut Ui, s: impl Into<String>) -> Response {
+    text(ui, s, W::Regular, 15.0, MUTED)
+}
+
+pub fn heading(ui: &mut Ui, s: &str, size: f32, color: Color32) {
+    ui.add(Label::new(RichText::new(s).font(font(W::Semi, size)).color(color).extra_letter_spacing(-size * 0.04).line_height(Some(size * 1.08))).wrap());
+}
+
+fn button_like(ui: &mut Ui, label: &str, fill: Color32, over: Color32, ink: Color32, border: Color32) -> Response {
+    let g = ui.painter().layout_no_wrap(label.into(), font(W::Medium, 15.0), ink);
+    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 32.0, ui.spacing().interact_size.y + 4.0), Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
+    let bg = if r.hovered() { over } else { fill };
+    ui.painter().rect(rect, 10, bg, Stroke::new(1.0, border), StrokeKind::Inside);
+    focus_ring(ui, &r, rect, 10);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+pub fn primary(ui: &mut Ui, label: &str) -> Response {
+    button_like(ui, label, INK, BODY, BG, INK)
+}
+
+pub fn secondary(ui: &mut Ui, label: &str) -> Response {
+    button_like(ui, label, BG, SURFACE, INK, LINE)
+}
+
+/// Ocupa el lugar de "Guardar" un momento, para confirmar que sí se guardó.
+pub fn saved_mark(ui: &mut Ui) {
+    button_like(ui, "Guardado", BG, BG, ACCENT, ACCENT).on_hover_cursor(CursorIcon::Default);
+}
+
+/// Para eliminar o desinstalar: rojo con letras blancas, un poco más oscuro al pasar el mouse.
+pub fn danger(ui: &mut Ui, label: &str) -> Response {
+    if !ui.is_enabled() {
+        // En gris: un rojo apagado todavía parece que se puede usar.
+        return button_like(ui, label, LINE, LINE, INK, Color32::TRANSPARENT);
+    }
+    button_like(ui, label, DANGER, DANGER_OVER, BG, Color32::TRANSPARENT)
+}
+
+/// Marca visible al moverse con el teclado.
+pub fn focus_ring(ui: &Ui, r: &Response, rect: Rect, radius: u8) {
+    if r.has_focus() {
+        ui.painter().rect_stroke(rect.expand(3.0), radius + 3, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
+    }
+}
+
+/// Botones al final de una fila ya dibujada. No mueven lo que sigue, haya botones o no.
+pub fn row_buttons(ui: &mut Ui, row: Rect, wide: f32, add: impl FnOnce(&mut Ui)) {
+    let right = Rect::from_min_max(pos2(row.right() - wide, row.top()), row.max);
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)));
+    ui.spacing_mut().item_spacing.x = 8.0;
+    ui.spacing_mut().interact_size.y = 26.0;
+    add(&mut ui);
+}
+
+/// Ícono de la app, dibujado para que salga nítido a cualquier escala.
+/// Son las medidas de `assets/icon.png`, en una cuadrícula de 256.
+pub fn logo(p: &Painter, at: Pos2, size: f32) {
+    let k = size / 256.0;
+    let part = |w: f32, h: f32, r: f32, c: Color32| {
+        p.rect_filled(Rect::from_center_size(at + Vec2::splat(size / 2.0), vec2(w, h) * k), r * k, c);
+    };
+    part(256.0, 256.0, 58.0, INK);
+    part(192.0, 108.0, 54.0, BG);
+    part(150.0, 66.0, 33.0, INK);
+    part(104.0, 24.0, 12.0, Color32::from_rgb(0x5b, 0x76, 0xff));
+}
+
+/// Barra gruesa y siempre a la vista cuando hay más contenido, con su carril.
+/// El carril toma el color de fondo de los campos: dentro del contenido hay que regresarlo a blanco.
+pub fn scroll_style(ui: &mut Ui) {
+    show_scroll(ui.style_mut());
+}
+
+fn show_scroll(s: &mut Style) {
+    s.spacing.scroll = style::ScrollStyle {
+        bar_width: 12.0,
+        floating_width: 10.0,
+        bar_outer_margin: 4.0,
+        handle_min_length: 48.0,
+        dormant_background_opacity: 1.0,
+        active_background_opacity: 1.0,
+        interact_background_opacity: 1.0,
+        dormant_handle_opacity: 0.5,
+        active_handle_opacity: 0.5,
+        interact_handle_opacity: 0.8,
+        ..style::ScrollStyle::floating()
+    };
+    s.visuals.extreme_bg_color = LINE;
+}
+
+/// Lista desplegable larga: con la misma barra a la vista, a un lado del texto.
+pub fn long_menu(s: &mut Style) {
+    show_scroll(s);
+    s.spacing.scroll.floating_allocated_width = 18.0;
+}
+
+/// Selector de una sola opción, con la elegida en blanco sobre gris.
+pub fn tabs(ui: &mut Ui, names: &[&str], on: usize, high: f32, width: f32) -> Option<usize> {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, high), Sense::hover());
+    ui.painter().rect_filled(rect, 10, SURFACE);
+    let (inner, w) = (rect.shrink(3.0), (width - 6.0) / names.len() as f32);
+    let mut out = None;
+    for (i, name) in names.iter().enumerate() {
+        let r = Rect::from_min_size(inner.min + vec2(w * i as f32, 0.0), vec2(w, inner.height()));
+        let e = ui.interact(r, ui.scope_id().with(("tab", names[0], i)), Sense::click());
+        e.widget_info(|| WidgetInfo::selected(Role::Tab, true, i == on, *name));
+        if i == on {
+            ui.painter().rect(r, 8, BG, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        }
+        let ink = if i == on || e.hovered() { INK } else { MUTED };
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, name, font(W::Medium, 14.0), ink);
+        focus_ring(ui, &e, r, 8);
+        if e.on_hover_cursor(CursorIcon::PointingHand).clicked() && i != on {
+            out = Some(i);
+        }
+    }
+    out
+}
+
+/// Botón de sección en la barra lateral.
+pub fn side_item(ui: &mut Ui, label: &str, on: bool, badge: usize) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    r.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, label));
+    let p = ui.painter();
+    let (bg, ink) = match (on, r.hovered()) {
+        (true, _) => (INK, BG),
+        (_, true) => (SURFACE, INK),
+        _ => (Color32::TRANSPARENT, MUTED),
+    };
+    p.rect_filled(rect, 8, bg);
+    p.text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, label, font(W::Medium, 15.0), ink);
+    if badge > 0 {
+        let c = rect.right_center() - vec2(20.0, 0.0);
+        p.circle_filled(c, 10.0, ACCENT);
+        p.text(c, Align2::CENTER_CENTER, badge.to_string(), font(W::Semi, 12.0), BG);
+    }
+    focus_ring(ui, &r, rect, 8);
+    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// Fila de Ajustes: título, explicación y espacio a la derecha para su control.
+pub fn setting_row(ui: &mut Ui, title: &str, help: &str, side: f32, sense: Sense) -> (Rect, Response) {
+    let w = ui.available_width();
+    let h = ui.painter().layout(help.into(), font(W::Regular, 14.0), MUTED, w - side);
+    let (rect, r) = ui.allocate_exact_size(vec2(w, 34.0 + h.size().y + 22.0), sense);
+    let p = ui.painter();
+    p.text(rect.left_top() + vec2(0.0, 14.0), Align2::LEFT_TOP, title, font(W::Semi, 17.0), INK);
+    p.galley(rect.left_top() + vec2(0.0, 40.0), h, MUTED);
+    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE));
+    (rect, r)
+}
+
+/// La "i" que explica un ajuste. Se queda abierta mientras el mouse está encima, aunque se le dé clic.
+pub fn info(ui: &Ui, at: Pos2, name: &str, help: &str) {
+    let r = ui.interact(Rect::from_center_size(at, vec2(22.0, 28.0)), ui.scope_id().with(("info", name)), Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Qué es {name}. {help}")));
+    let on = r.hovered() || r.has_focus();
+    let ink = if on { ACCENT } else { MUTED };
+    let p = ui.painter();
+    p.circle_stroke(at, 7.5, Stroke::new(1.3, ink));
+    p.circle_filled(at - vec2(0.0, 3.4), 1.1, ink);
+    p.line_segment([at - vec2(0.0, 0.8), at + vec2(0.0, 3.9)], Stroke::new(1.6, ink));
+    let mut t = Tooltip::for_widget(&r);
+    t.popup = t.popup.open(on);
+    t.show(|ui| {
+        ui.set_max_width(320.0);
+        text(ui, help, W::Regular, 14.0, BODY);
+    });
+}
+
+/// Interruptor con título y explicación.
+pub fn switch(ui: &mut Ui, title: &str, help: &str, on: bool) -> bool {
+    let (rect, r) = setting_row(ui, title, help, 80.0, Sense::click());
+    r.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, title));
+    let t = Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(44.0, 26.0));
+    knob(ui, t, r.id, on);
+    focus_ring(ui, &r, t, 13);
+    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// Interruptor de la barra lateral.
+pub fn side_switch(ui: &mut Ui, title: &str, help: &str, on: bool) -> bool {
+    let w = ui.available_width();
+    let h = ui.painter().layout(help.into(), font(W::Regular, 13.0), MUTED, w - 28.0);
+    let (rect, r) = ui.allocate_exact_size(vec2(w, 40.0 + h.size().y), Sense::click());
+    r.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, title));
+    let p = ui.painter();
+    let left = rect.left() + 14.0;
+    p.text(pos2(left, rect.top() + 14.0), Align2::LEFT_CENTER, title, font(W::Medium, 14.0), INK);
+    p.galley(pos2(left, rect.top() + 32.0), h, MUTED);
+    let t = Rect::from_center_size(pos2(rect.right() - 28.0, rect.top() + 14.0), vec2(36.0, 22.0));
+    knob(ui, t, r.id, on);
+    focus_ring(ui, &r, t, 11);
+    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+fn knob(ui: &Ui, t: Rect, id: Id, on: bool) {
+    let (k, r) = (ui.ctx().animate_bool(id, on), t.height() / 2.0);
+    ui.painter().rect_filled(t, r, LINE.lerp_to_gamma(ACCENT, k));
+    ui.painter().circle_filled(pos2(egui::lerp(t.left() + r..=t.right() - r, k), t.center().y), r - 3.0, BG);
+}
+
+/// Retícula de puntos con un velo azul, como la portada del sitio.
+pub fn dots(rect: Rect) -> Shape {
+    let mut out = vec![];
+    const STEP: f32 = 26.0;
+    let glow = [(rect.left_top() + vec2(rect.width() * 0.62, 30.0), 240.0), (rect.left_bottom() + vec2(rect.width() * 0.92, -20.0), 200.0)];
+    let base = Color32::from_rgb(0xdc, 0xdf, 0xe8);
+    let mut y = rect.top() + 13.0;
+    while y < rect.bottom() {
+        // Se desvanece hacia abajo para no competir con el contenido.
+        let fade = 1.0 - ((y - rect.top()) / rect.height()).powi(3);
+        let mut x = rect.left() + 13.0;
+        while x < rect.right() {
+            let at = pos2(x, y);
+            let k = glow.iter().map(|(c, r)| (1.0 - c.distance(at) / r).max(0.0)).fold(0.0, f32::max);
+            out.push(Shape::circle_filled(at, 1.0 + k, base.lerp_to_gamma(ACCENT, k * 0.75).gamma_multiply(fade)));
+            x += STEP;
+        }
+        y += STEP;
+    }
+    Shape::Vec(out)
+}
+
+/// Fondo de lienzo: gris claro con una retícula pareja de puntos.
+pub fn canvas(p: &Painter, rect: Rect) {
+    const STEP: f32 = 20.0;
+    p.rect(rect, 14, SURFACE, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    let dot = Color32::from_rgb(0xcb, 0xcf, 0xd8);
+    // Centrada, para que el margen sea igual a los dos lados.
+    let n = ((rect.size() - Vec2::splat(STEP)) / STEP).floor();
+    let from = rect.center() - n * STEP / 2.0;
+    for i in 0..=n.x as usize {
+        for j in 0..=n.y as usize {
+            p.circle_filled(from + vec2(i as f32, j as f32) * STEP, 1.1, dot);
+        }
+    }
+}
+
+/// Ícono de línea dentro de un recuadro.
+pub fn icon(p: &Painter, rect: Rect, kind: Kind, dim: bool) {
+    p.rect(rect, 8, BG, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    let s = Stroke::new(1.7, if dim { Color32::from_rgb(0xa9, 0xae, 0xba) } else { INK });
+    let c = rect.center();
+    let at = |x: f32, y: f32| c + vec2(x, y);
+    let boxed = |a: Pos2, b: Pos2, r: u8| {
+        p.rect_stroke(Rect::from_two_pos(a, b), r, s, StrokeKind::Middle);
+    };
+    let arc = |o: Pos2, r: f32, from: f32, to: f32| {
+        let pts = (0..=16).map(|i| egui::lerp(from..=to, i as f32 / 16.0).to_radians()).map(|a| o + r * vec2(a.cos(), a.sin())).collect();
+        p.add(Shape::line(pts, s));
+    };
+    match kind {
+        Kind::Headphones => {
+            arc(at(0.0, 1.0), 8.5, 180.0, 360.0);
+            boxed(at(-10.0, 1.0), at(-6.0, 8.5), 2);
+            boxed(at(6.0, 1.0), at(10.0, 8.5), 2);
+        }
+        Kind::Speakers => {
+            boxed(at(-6.5, -10.0), at(6.5, 10.0), 3);
+            p.circle_stroke(at(0.0, 3.5), 3.5, s);
+            p.circle_filled(at(0.0, -5.0), 1.5, s.color);
+        }
+        Kind::MonitorAudio => {
+            boxed(at(-10.0, -7.0), at(3.0, 4.0), 2);
+            p.line_segment([at(-6.5, 8.0), at(-0.5, 8.0)], s);
+            arc(at(4.0, -1.5), 3.5, -50.0, 50.0);
+            arc(at(4.0, -1.5), 7.0, -50.0, 50.0);
+        }
+        Kind::Microphone => {
+            boxed(at(-3.5, -10.0), at(3.5, 2.0), 4);
+            arc(at(0.0, -1.5), 7.0, 0.0, 180.0);
+            p.line_segment([at(0.0, 5.5), at(0.0, 9.5)], s);
+        }
+        Kind::Display => {
+            boxed(at(-10.0, -8.0), at(10.0, 5.0), 2);
+            p.line_segment([at(-4.0, 9.0), at(4.0, 9.0)], s);
+        }
+        Kind::Webcam => {
+            p.circle_stroke(at(0.0, -2.0), 7.5, s);
+            p.circle_stroke(at(0.0, -2.0), 2.5, s);
+            p.line_segment([at(-5.0, 9.0), at(5.0, 9.0)], s);
+        }
+        Kind::Mouse => {
+            boxed(at(-6.0, -9.5), at(6.0, 9.5), 6);
+            p.line_segment([at(0.0, -5.5), at(0.0, -2.0)], s);
+        }
+        Kind::Keyboard => {
+            boxed(at(-10.5, -6.5), at(10.5, 6.5), 3);
+            for x in [-6.0, -2.0, 2.0, 6.0] {
+                p.circle_filled(at(x, -2.0), 1.1, s.color);
+            }
+            p.line_segment([at(-4.0, 2.5), at(4.0, 2.5)], s);
+        }
+    }
+}
+
+/// Flecha para mover una fila un lugar. Ocupa media fila, así es fácil de acertar.
+pub fn arrow(ui: &Ui, rect: Rect, id: Id, up: bool, on: bool, name: &str, tip: &str) -> bool {
+    // La flecha apagada también recibe el clic: si no, se abriría la fila que está debajo.
+    let r = ui.interact(rect, id, Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, on, name));
+    let hot = on && (r.hovered() || r.has_focus());
+    let p = ui.painter();
+    if hot {
+        p.rect_filled(rect.shrink(1.0), 5, SURFACE);
+    }
+    let color = match (on, hot) {
+        (false, _) => LINE,
+        (_, true) => ACCENT,
+        _ => MUTED,
+    };
+    // Las dos puntas quedan juntas, a los lados del centro de la fila.
+    let c = if up { rect.center_bottom() - vec2(0.0, 8.0) } else { rect.center_top() + vec2(0.0, 8.0) };
+    let d = if up { 2.2 } else { -2.2 };
+    p.add(Shape::line(vec![c + vec2(-4.4, d), c + vec2(0.0, -d), c + vec2(4.4, d)], Stroke::new(1.7, color)));
+    on && r.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// Recuadro de los botones al final de una fila.
+pub const TOOL: Vec2 = vec2(28.0, 28.0);
+
+/// Configuración: dos controles deslizantes. En negro mientras sus ajustes están abiertos.
+pub fn sliders(p: &Painter, rect: Rect, open: bool, hover: bool) {
+    let (bg, ink) = if open { (INK, BG) } else { (if hover { SURFACE } else { BG }, INK) };
+    p.rect(rect, 8, bg, Stroke::new(1.0, if open { INK } else { LINE }), StrokeKind::Inside);
+    let (c, s) = (rect.center(), Stroke::new(1.5, ink));
+    for (y, x) in [(-4.0, 3.5), (4.0, -3.5)] {
+        p.line_segment([c + vec2(-7.0, y), c + vec2(7.0, y)], s);
+        p.circle(c + vec2(x, y), 2.7, bg, s);
+    }
+}
+
+/// Bote de basura. Va encima de una fila que también recibe clics.
+pub fn trash(ui: &Ui, rect: Rect, id: Id, name: &str, tip: &str) -> bool {
+    let r = ui.interact(rect, id, Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let hot = r.hovered() || r.has_focus();
+    let p = ui.painter();
+    p.rect(rect, 8, if hot { SURFACE } else { BG }, Stroke::new(1.0, if hot { DANGER } else { LINE }), StrokeKind::Inside);
+    let s = Stroke::new(1.4, if hot { DANGER } else { INK });
+    let at = |x: f32, y: f32| rect.center() + vec2(x, y);
+    p.line_segment([at(-6.5, -4.5), at(6.5, -4.5)], s);
+    p.add(Shape::line(vec![at(-2.5, -4.5), at(-2.5, -7.0), at(2.5, -7.0), at(2.5, -4.5)], s));
+    p.add(Shape::line(vec![at(-5.0, -4.5), at(-4.2, 7.0), at(4.2, 7.0), at(5.0, -4.5)], s));
+    p.line_segment([at(-1.6, -1.5), at(-1.6, 4.0)], s);
+    p.line_segment([at(1.6, -1.5), at(1.6, 4.0)], s);
+    focus_ring(ui, &r, rect, 8);
+    r.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked()
+}

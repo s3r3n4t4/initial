@@ -1,0 +1,920 @@
+//! Motor: un hilo que detecta cambios, aplica prioridades y perfiles, y vigila.
+use crate::config::{Store, Tamper};
+use crate::logic::{self, Tracker, drop_virtual, review};
+use crate::model::*;
+use crate::runner::{self, Learned};
+use crate::setup::{self, Installed, Monitor, Place, RunState, StartApp, Target};
+use crate::win::{self, audio::{Audio, MuteGuard}, desktop, display, input, pnp, sensors, shell, sound, updates};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Espera tras una conexión, para que un dock termine de mostrar todo.
+const SETTLE: Duration = Duration::from_millis(1200);
+const SETTLE_MAX: Duration = Duration::from_secs(4);
+/// Tras una conexión, un cambio de dispositivo lo hizo Windows y no el usuario.
+const GRACE: Duration = Duration::from_secs(6);
+const TICK: Duration = Duration::from_secs(3);
+const RESCAN: Duration = Duration::from_secs(60);
+const UPDATES_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+pub enum Cmd {
+    Changed,
+    Edit(Box<dyn FnOnce(&mut Config) + Send>),
+    /// Fija el volumen inicial en el dispositivo ahora mismo.
+    ApplyVolume(String),
+    /// Suena unos segundos en esa salida, esté en uso o no.
+    TestSound(String),
+    SoundDone(String, SoundTest),
+    /// Usar este dispositivo sin tocar la lista.
+    UseNow(String),
+    SearchUpdates { online: bool },
+    UpdatesDone(Result<Vec<DriverUpdate>, String>),
+    /// Reconocer un teclado o mouse por su aparato físico.
+    Trust(String),
+    /// Borra un accesorio desconectado de Windows y de la app.
+    ForgetInWindows(String),
+    Resolve(Box<Event>),
+    ClearEvents,
+    /// Se queda la configuración que la app está usando.
+    KeepConfig,
+    /// Se queda la del archivo que cambió.
+    AcceptConfig,
+    SetAutostart(bool),
+    /// Lee los programas instalados. Tarda unos segundos la primera vez.
+    LoadApps,
+    AppsLoaded(Vec<Installed>),
+    /// Agrega un programa. Si está abierto, toma su lugar actual.
+    AddApp(Target),
+    /// Copia lo que está abierto como acomodo inicial.
+    Capture,
+    /// Abre y acomoda los programas ahora.
+    RunSetup,
+    SetupState(u32, RunState, Option<Learned>),
+    SetupEnded { boot: bool },
+    /// Deshace lo que la app cambió y borra sus datos. Responde con lo que no pudo quitar.
+    Uninstall(Sender<Vec<String>>),
+    Quit(Sender<()>),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Search {
+    #[default]
+    Idle,
+    Running,
+    Done(u64),
+    Failed,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SoundTest {
+    Playing,
+    Done,
+    /// Windows la tiene en silencio o con el volumen en 0.
+    Silent,
+    Failed,
+}
+
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub config: Config,
+    pub devices: Vec<Device>,
+    pub events: Vec<Event>,
+    pub usage: Vec<Usage>,
+    /// Claves del dispositivo en uso por lista: salida, micrófono y pantalla.
+    pub current: [Option<String>; 3],
+    /// El usuario eligió otro a mano y se respeta.
+    pub manual: [bool; 3],
+    pub mouse: MouseProfile,
+    pub layouts: Vec<(u64, String)>,
+    pub layout: Option<u64>,
+    pub tamper: Option<Tamper>,
+    pub updates: Vec<DriverUpdate>,
+    pub search: Search,
+    pub autostart: bool,
+    /// La última salida que se probó y cómo va.
+    pub sound: Option<(String, SoundTest)>,
+    /// Todos los micrófonos están en silencio de verdad, no solo pedidos.
+    pub mics_silent: bool,
+    pub problem: Option<String>,
+    pub ready: bool,
+    /// El motor falló y ya no aplica ni vigila nada.
+    pub stopped: bool,
+    pub monitors: Vec<Monitor>,
+    /// `None` hasta que se leen.
+    pub installed: Option<Arc<Vec<Installed>>>,
+    /// Cómo va cada programa desde la última vez que se acomodaron.
+    pub run: BTreeMap<u32, RunState>,
+    pub running: bool,
+}
+
+impl Default for MouseProfile {
+    fn default() -> Self {
+        MouseProfile { speed: 10, scroll: 3 }
+    }
+}
+
+impl Snapshot {
+    pub fn device(&self, key: &str) -> Option<&Device> {
+        self.devices.iter().find(|d| d.key == key)
+    }
+    pub fn pending(&self) -> usize {
+        self.events.iter().filter(|e| !e.resolved).count()
+    }
+    pub fn update_for(&self, d: &Device) -> Option<&DriverUpdate> {
+        self.updates.iter().find(|u| d.hw_ids.iter().any(|h| h.eq_ignore_ascii_case(&u.hw_id)))
+    }
+}
+
+pub type Shared = Arc<Mutex<Arc<Snapshot>>>;
+
+#[derive(Clone)]
+pub struct Handle {
+    pub tx: Sender<Cmd>,
+    shared: Shared,
+}
+
+impl Handle {
+    /// Un motor de mentira con un estado fijo, para probar la interfaz.
+    #[cfg(test)]
+    pub fn fixed(s: Snapshot) -> (Handle, Receiver<Cmd>) {
+        let (tx, rx) = channel();
+        (Handle { tx, shared: Arc::new(Mutex::new(Arc::new(s))) }, rx)
+    }
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn send(&self, c: Cmd) {
+        let _ = self.tx.send(c);
+    }
+    pub fn edit(&self, f: impl FnOnce(&mut Config) + Send + 'static) {
+        self.send(Cmd::Edit(Box::new(f)));
+    }
+    /// Cierra la app por completo. Espera poco: aunque el motor no conteste, se tiene que poder salir.
+    pub fn quit(&self) -> ! {
+        let (tx, rx) = channel();
+        self.send(Cmd::Quit(tx));
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+        shell::remove_icon();
+        std::process::exit(0)
+    }
+}
+
+struct Engine {
+    store: Store,
+    cfg: Config,
+    first_run: bool,
+    tamper: Option<Tamper>,
+    audio: Option<Audio>,
+    snap: Snapshot,
+    active: BTreeSet<String>,
+    trackers: [Tracker; 3],
+    /// Por lista: conectar un mouse no dice nada de quién cambió el audio.
+    grace_until: [Instant; 3],
+    /// Perfil que está puesto ahora, con su dueño.
+    mouse_on: Option<(String, MouseProfile)>,
+    layout_on: Option<(String, u64)>,
+    /// Algunos Bluetooth reponen su volumen al conectar: se aplica una segunda vez.
+    volume_again: Vec<(Instant, String)>,
+    mic_guards: HashMap<String, MuteGuard>,
+    tx: Sender<Cmd>,
+    shared: Shared,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    loading: bool,
+}
+
+/// Arranca el motor. `boot`: lo abrió Windows al iniciar sesión. `wake` pide a la interfaz que se vuelva a dibujar.
+pub fn start(store: Store, boot: bool, wake: Box<dyn Fn() + Send + Sync>) -> (Handle, Sender<()>) {
+    let (tx, rx) = channel();
+    let shared: Shared = Arc::new(Mutex::new(Arc::new(Snapshot::default())));
+    let handle = Handle { tx: tx.clone(), shared: shared.clone() };
+    let (ping, pings) = channel::<()>();
+    let forward = tx.clone();
+    std::thread::spawn(move || {
+        while pings.recv().is_ok() {
+            if forward.send(Cmd::Changed).is_err() {
+                break;
+            }
+        }
+    });
+    let ping2 = ping.clone();
+    std::thread::spawn(move || {
+        win::init_com();
+        let (wake, seen): (Arc<dyn Fn() + Send + Sync>, _) = (wake.into(), shared.clone());
+        let again = wake.clone();
+        if catch_unwind(AssertUnwindSafe(|| Engine::new(store, ping2, tx, shared, wake).run(rx, boot))).is_err() {
+            // Que se note: sin esto la ventana seguiría abierta prometiendo un bloqueo que nadie cuida.
+            let mut last = seen.lock().unwrap_or_else(|e| e.into_inner());
+            *last = Arc::new(Snapshot { mics_silent: false, ready: true, stopped: true, ..(**last).clone() });
+            drop(last);
+            shell::balloon("Initial dejó de funcionar", "Ciérrala desde este ícono, con Salir, y vuelve a abrirla.");
+            again();
+        }
+    });
+    (handle, ping)
+}
+
+impl Engine {
+    fn new(mut store: Store, ping: Sender<()>, tx: Sender<Cmd>, shared: Shared, wake: Arc<dyn Fn() + Send + Sync>) -> Engine {
+        let l = store.load();
+        let mut snap = Snapshot { events: store.load_events(), ..Default::default() };
+        let audio = match Audio::new(ping) {
+            Ok(a) => Some(a),
+            Err(e) => {
+                snap.problem = Some(format!("No se pudo leer el audio de Windows: {}", e.message()));
+                None
+            }
+        };
+        let mut e = Engine {
+            store,
+            cfg: l.config,
+            first_run: l.first_run,
+            tamper: None,
+            audio,
+            snap,
+            active: BTreeSet::new(),
+            trackers: Default::default(),
+            grace_until: [Instant::now() + GRACE; 3],
+            mouse_on: None,
+            layout_on: None,
+            volume_again: vec![],
+            mic_guards: HashMap::new(),
+            tx,
+            shared,
+            wake,
+            loading: false,
+        };
+        if let Some(t) = l.tamper {
+            e.report_tamper(t);
+        }
+        if l.lost {
+            let detail = "El archivo estaba dañado o es de una versión más nueva, así que la app empezó de cero. Una copia quedó en su carpeta, con la terminación .bak.";
+            e.snap.problem = Some(format!("No se pudo leer tu configuración. {detail} Si algún micrófono se quedó en silencio, actívalo en Sonido de Windows."));
+            shell::balloon("No se pudo leer tu configuración", detail);
+            e.log(vec![Event { ts: win::now(), kind: EventKind::ConfigTampered, title: "No se pudo leer la configuración".into(), detail: detail.into(), key: None, resolved: true }]);
+        }
+        e
+    }
+
+    fn run(mut self, rx: Receiver<Cmd>, boot: bool) {
+        let _ = self.tx.send(Cmd::SearchUpdates { online: false });
+        self.scan();
+        self.watch();
+        // Con una alerta en la configuración no se abre nada: podría haberla escrito alguien más.
+        if boot && self.cfg.setup.on && self.tamper.is_none() {
+            self.run_setup(true);
+        }
+        self.publish();
+        let (mut due, mut first): (Option<Instant>, Option<Instant>) = (None, None);
+        let (mut last_scan, mut last_tick, mut last_search) = (Instant::now(), Instant::now(), Instant::now());
+        loop {
+            let now = Instant::now();
+            let mut until = last_tick + TICK;
+            for t in due.iter().chain(self.volume_again.iter().map(|v| &v.0)) {
+                until = until.min(*t);
+            }
+            match rx.recv_timeout(until.saturating_duration_since(now)) {
+                Ok(Cmd::Changed) => {
+                    // El bloqueo no espera a que se asienten las conexiones.
+                    self.guard_mics();
+                    let now = Instant::now();
+                    let start = *first.get_or_insert(now);
+                    due = Some((now + SETTLE).min(start + SETTLE_MAX));
+                }
+                Ok(Cmd::Quit(done)) => {
+                    self.restore_input();
+                    let _ = done.send(());
+                    return;
+                }
+                Ok(Cmd::Uninstall(done)) => {
+                    let _ = done.send(self.uninstall());
+                    return;
+                }
+                Ok(c) => {
+                    self.command(c);
+                    self.publish();
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            let now = Instant::now();
+            let ready: Vec<String> = self.volume_again.iter().filter(|v| v.0 <= now).map(|v| v.1.clone()).collect();
+            self.volume_again.retain(|v| v.0 > now);
+            for k in ready {
+                self.apply_volume(&k);
+            }
+            // Con una conexión en curso, la revisión de rutina espera a que termine.
+            if due.map_or(now - last_scan >= RESCAN, |d| d <= now) {
+                (due, first, last_scan) = (None, None, now);
+                self.scan();
+                self.publish();
+            }
+            if now - last_tick >= TICK {
+                last_tick = now;
+                if self.watch() {
+                    self.publish();
+                }
+            }
+            if now - last_search >= UPDATES_EVERY {
+                last_search = now;
+                self.command(Cmd::SearchUpdates { online: false });
+            }
+        }
+    }
+
+    fn publish(&mut self) {
+        self.snap.config = self.cfg.clone();
+        self.snap.tamper = self.tamper.clone();
+        self.snap.manual = [0, 1, 2].map(|i| self.trackers[i].manual());
+        self.snap.mouse = input::mouse();
+        self.snap.layout = input::default_layout();
+        self.snap.autostart = shell::autostart();
+        self.snap.ready = true;
+        shell::set_state(self.cfg.auto, self.cfg.mic_block);
+        *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(self.snap.clone());
+        (self.wake)();
+    }
+
+    fn save(&mut self) {
+        // Con una alerta abierta no se pisa el archivo ajeno hasta que el usuario decida.
+        let saved = match self.tamper {
+            None => self.store.save(&self.cfg),
+            Some(Tamper::Modified) => self.store.save_own(&self.cfg),
+            Some(Tamper::Unverified) => return,
+        };
+        if let Err(e) = saved {
+            self.snap.problem = Some(format!("No se pudo guardar la configuración: {e}"));
+        }
+    }
+
+    /// La configuración pudo escribirla alguien más: no se aplica nada hasta que el usuario la revise.
+    fn on_hold(&self) -> bool {
+        self.tamper == Some(Tamper::Unverified)
+    }
+
+    fn log(&mut self, events: Vec<Event>) {
+        if events.is_empty() {
+            return;
+        }
+        for e in &events {
+            if !e.resolved || e.kind == EventKind::NewDevice {
+                shell::balloon(&e.title, &e.detail);
+            }
+        }
+        self.snap.events.splice(0..0, events);
+        self.snap.events.truncate(200);
+        self.save_events();
+    }
+
+    fn save_events(&mut self) {
+        if let Err(e) = self.store.save_events(&self.snap.events) {
+            self.snap.problem = Some(format!("No se pudo guardar el historial: {e}"));
+        }
+    }
+
+    fn report_tamper(&mut self, t: Tamper) {
+        let detail = match t {
+            Tamper::Modified => "Otro programa o persona modificó el archivo. La app sigue usando tu última versión.",
+            Tamper::Unverified => "Falta la copia protegida o no corresponde a este usuario, así que no se pudo verificar.",
+        };
+        self.tamper = Some(t);
+        self.log(vec![Event {
+            ts: win::now(),
+            kind: EventKind::ConfigTampered,
+            title: "La configuración cambió fuera de la app".into(),
+            detail: detail.into(),
+            key: None,
+            resolved: false,
+        }]);
+    }
+
+    fn settle_tamper(&mut self) {
+        self.tamper = None;
+        self.save();
+        for e in self.snap.events.iter_mut().filter(|e| e.kind == EventKind::ConfigTampered) {
+            e.resolved = true;
+        }
+        self.save_events();
+        self.trackers.iter_mut().for_each(Tracker::reset);
+        self.scan();
+    }
+
+    fn read_devices(&mut self) -> Vec<Device> {
+        let bt = pnp::bluetooth(false);
+        let screens = display::screens();
+        let mut all = self.audio.as_ref().map(|a| a.devices(&bt)).unwrap_or_default();
+        // El audio de un monitor usa el mismo cable que su imagen.
+        for d in all.iter_mut().filter(|d| d.kind == Kind::MonitorAudio) {
+            if let Some(s) = screens.devices.iter().find(|s| s.name == d.name) {
+                d.conn = s.conn;
+            }
+        }
+        self.snap.current[2] = screens.primary;
+        all.extend(screens.devices);
+        all.extend(pnp::mice(&bt));
+        all.extend(pnp::keyboards(&bt));
+        all.extend(pnp::webcams());
+        logic::dedupe_keys(&mut all);
+        for d in all.iter_mut() {
+            if let Some((_, n)) = d.key.rsplit_once('#') {
+                d.name = format!("{} ({n})", d.name);
+            }
+        }
+        all
+    }
+
+    fn read_current(&mut self) {
+        let key = |id: Option<String>| id.and_then(|i| self.snap.devices.iter().find(|d| d.sys_id == i)).map(|d| d.key.clone());
+        let out = self.audio.as_ref().and_then(|a| a.default_id(false, false));
+        let inp = self.audio.as_ref().and_then(|a| a.default_id(true, false));
+        self.snap.current = [key(out), key(inp), key(display::screens().primary)];
+    }
+
+    /// Mantiene en silencio todos los micrófonos, o les regresa el sonido a los que silenció la app.
+    fn guard_mics(&mut self) {
+        let Some(a) = &self.audio else { return };
+        if self.cfg.mic_block {
+            let (new, ok) = a.mute_all_mics(&mut self.mic_guards);
+            self.snap.mics_silent = ok;
+            let before = self.cfg.mic_muted.len();
+            self.cfg.mic_muted.extend(new);
+            if self.cfg.mic_muted.len() != before {
+                self.save();
+            }
+        } else {
+            self.mic_guards.clear();
+            self.snap.mics_silent = false;
+            if !self.cfg.mic_muted.is_empty() && self.tamper != Some(Tamper::Unverified) {
+                // Los que no estén conectados se quedan anotados para cuando vuelvan.
+                let left: BTreeSet<String> = self.cfg.mic_muted.iter().filter(|id| a.set_mute(id, false).is_err()).cloned().collect();
+                if left != self.cfg.mic_muted {
+                    self.cfg.mic_muted = left;
+                    self.save();
+                }
+            }
+        }
+    }
+
+    fn scan(&mut self) {
+        self.guard_mics();
+        self.snap.devices = self.read_devices();
+        self.snap.layouts = input::layouts();
+        self.snap.monitors = desktop::monitors();
+        self.read_current();
+        let now: BTreeSet<String> = self.snap.devices.iter().map(|d| d.key.clone()).collect();
+        let fresh: BTreeSet<String> = now.difference(&self.active).cloned().collect();
+        for (until, tag) in self.grace_until.iter_mut().zip(["out:", "in:", "disp:"]) {
+            if now.symmetric_difference(&self.active).any(|k| k.starts_with(tag)) {
+                *until = Instant::now() + GRACE;
+            }
+        }
+        let gone: Vec<String> = self.active.difference(&now).cloned().collect();
+        for k in &gone {
+            if let Some(s) = self.cfg.devices.get_mut(k) {
+                s.seen = Some(win::now());
+            }
+        }
+        self.active = now;
+
+        if self.first_run
+            && let Some(a) = &self.audio
+        {
+            // Si las llamadas ya usan otro dispositivo, se respeta esa separación.
+            self.cfg.calls = [false, true].iter().all(|i| a.default_id(*i, false) == a.default_id(*i, true));
+        }
+        let f = review(&mut self.cfg, &self.snap.devices, &fresh, &self.snap.current, self.first_run, win::now());
+        let mut dirty = f.dirty;
+        if let Some(a) = &self.audio {
+            for d in self.snap.devices.iter().filter(|d| matches!(List::of(d.kind), Some(List::Output | List::Input))) {
+                if let Some(s) = self.cfg.devices.get_mut(&d.key) {
+                    let fixed = a.fixed_volume(&d.sys_id);
+                    dirty |= fixed != s.fixed_volume;
+                    s.fixed_volume = fixed;
+                }
+            }
+        }
+        // Una sola vez: así, lo que se olvide en la app no vuelve a aparecer solo.
+        let recall = !self.cfg.past_done && self.tamper.is_none();
+        if recall {
+            logic::add_past(&mut self.cfg, win::remembered(self.audio.as_ref()));
+            self.cfg.past_done = true;
+        }
+        if dirty || recall || !gone.is_empty() || self.first_run {
+            self.save();
+        }
+        self.first_run = false;
+        self.log(f.events);
+
+        if self.cfg.auto && !self.on_hold() {
+            for k in &fresh {
+                self.apply_volume(k);
+                if self.snap.device(k).is_some_and(|d| d.conn == Conn::Bluetooth) {
+                    self.volume_again.push((Instant::now() + Duration::from_millis(2500), k.clone()));
+                }
+            }
+        }
+        self.apply();
+    }
+
+    fn apply_volume(&mut self, key: &str) {
+        let Some(v) = self.cfg.devices.get(key).and_then(Saved::start_volume) else { return };
+        let (Some(a), Some(d)) = (&self.audio, self.snap.device(key)) else { return };
+        if let Err(e) = a.set_volume(&d.sys_id, v) {
+            self.snap.problem = Some(format!("{} no aceptó el volumen: {}", d.name, e.message()));
+        } else if v > 0 && List::of(d.kind) == Some(List::Output) {
+            // Con un volumen fijado se espera oírlo. Un micrófono en silencio nunca se activa solo.
+            let _ = a.set_mute(&d.sys_id, false);
+        }
+        if self.snap.sound.as_ref().is_some_and(|(k, t)| k == key && *t == SoundTest::Silent) {
+            self.snap.sound = None;
+        }
+    }
+
+    /// Windows la tiene en silencio o con el volumen en 0.
+    fn silent(&self, id: &str) -> bool {
+        self.audio.as_ref().is_some_and(|a| a.muted(id) == Some(true) || a.volume(id) == Some(0))
+    }
+
+    /// Lleva el equipo a lo que dicen las listas.
+    fn apply(&mut self) {
+        if self.on_hold() {
+            return;
+        }
+        for (i, l) in [List::Output, List::Input, List::Display].into_iter().enumerate() {
+            let active: BTreeSet<String> = self.cfg.list(l).iter().filter(|k| self.active.contains(*k)).cloned().collect();
+            let current = self.snap.current[i].clone();
+            let grace = Instant::now() < self.grace_until[i];
+            let Some(k) = self.trackers[i].step(&active, current.as_deref(), self.cfg.list(l), self.cfg.auto, grace) else { continue };
+            self.activate(i, &k);
+        }
+        self.apply_input();
+    }
+
+    fn activate(&mut self, i: usize, key: &str) {
+        let Some(d) = self.snap.device(key).cloned() else { return };
+        let r = if i == 2 {
+            display::set_primary(&d.sys_id, false).map_err(|e| format!("código {e}"))
+        } else {
+            self.audio.as_ref().map_or(Err("audio no disponible".into()), |a| a.set_default(&d.sys_id, self.cfg.calls).map_err(|e| e.message()))
+        };
+        self.snap.problem = r.err().map(|e| format!("Windows no aceptó usar {}: {e}", self.cfg.title(key)));
+        self.read_current();
+    }
+
+    fn apply_input(&mut self) {
+        if !self.cfg.auto {
+            // Apagada, el equipo queda con lo que tenía Windows antes de los perfiles.
+            self.restore_input();
+            (self.mouse_on, self.layout_on) = (None, None);
+            return;
+        }
+        let owner = |cfg: &Config, active: &BTreeSet<String>, l: List, has: &dyn Fn(&Saved) -> bool| {
+            cfg.list(l).iter().find(|k| active.contains(*k) && cfg.devices.get(*k).is_some_and(has)).cloned()
+        };
+        let m = owner(&self.cfg, &self.active, List::Mouse, &|s| s.mouse.is_some());
+        let m = m.and_then(|k| Some((k.clone(), self.cfg.devices.get(&k)?.mouse?)));
+        if m != self.mouse_on {
+            match (&m, self.cfg.base_mouse) {
+                (Some((_, p)), base) => {
+                    if base.is_none() {
+                        self.cfg.base_mouse = Some(input::mouse());
+                        self.save();
+                    }
+                    input::set_mouse(*p);
+                }
+                (None, Some(b)) => {
+                    input::set_mouse(b);
+                    self.cfg.base_mouse = None;
+                    self.save();
+                }
+                _ => {}
+            }
+            self.mouse_on = m;
+        }
+        let k = owner(&self.cfg, &self.active, List::Keyboard, &|s| s.layout.is_some());
+        let k = k.and_then(|k| Some((k.clone(), self.cfg.devices.get(&k)?.layout?)));
+        if k != self.layout_on {
+            match (&k, self.cfg.base_layout) {
+                (Some((_, h)), base) => {
+                    if base.is_none() {
+                        self.cfg.base_layout = input::default_layout();
+                        self.save();
+                    }
+                    if !input::set_layout(*h) {
+                        self.snap.problem = Some("Esa distribución de teclado ya no está instalada en Windows.".into());
+                    }
+                }
+                (None, Some(b)) => {
+                    input::set_layout(b);
+                    self.cfg.base_layout = None;
+                    self.save();
+                }
+                _ => {}
+            }
+            self.layout_on = k;
+        }
+    }
+
+    /// Al salir o al apagar la prioridad, mouse y teclado vuelven a como estaban antes de los perfiles.
+    fn restore_input(&mut self) {
+        if let Some(b) = self.cfg.base_mouse.take() {
+            input::set_mouse(b);
+            self.save();
+        }
+        if let Some(b) = self.cfg.base_layout.take() {
+            input::set_layout(b);
+            self.save();
+        }
+    }
+
+    fn uninstall(&mut self) -> Vec<String> {
+        let mut left = vec![];
+        self.cfg.mic_block = false;
+        self.guard_mics();
+        if !self.cfg.mic_muted.is_empty() {
+            left.push("Un micrófono que no está conectado se quedó en silencio. Actívalo en Sonido de Windows cuando lo conectes.".into());
+        }
+        self.restore_input();
+        if !shell::clear_autostart() {
+            left.push("Windows no dejó quitar el inicio automático.".into());
+        }
+        left.extend(self.store.wipe().iter().map(|p| format!("No se pudo borrar {}", p.display())));
+        left
+    }
+
+    /// Micrófono, cámara y archivo de configuración. `true` si hay algo nuevo que mostrar.
+    fn watch(&mut self) -> bool {
+        let usage = sensors::usage();
+        let silent = self.snap.mics_silent;
+        if self.cfg.mic_block {
+            self.guard_mics();
+        }
+        let mut news = usage != self.snap.usage || silent != self.snap.mics_silent;
+        self.snap.usage = usage;
+        if self.tamper.is_none() && self.store.changed_outside() {
+            self.report_tamper(Tamper::Modified);
+            news = true;
+        }
+        news
+    }
+
+    fn forget_in_windows(&mut self, key: &str) {
+        let title = self.cfg.title(key).to_string();
+        let mac = logic::bt_address(key).map(str::to_string);
+        // Los audífonos y su micrófono son el mismo accesorio.
+        let same = |k: &str| k == key || (mac.is_some() && logic::bt_address(k) == mac.as_deref());
+        if self.snap.devices.iter().any(|d| same(&d.key)) {
+            self.snap.problem = Some(format!("{title} está conectado. Apágalo o desenchúfalo primero."));
+            return;
+        }
+        match &mac {
+            Some(m) => {
+                // Quizá ya se quitó en Windows: entonces solo falta quitarlo aquí.
+                let gone = |e| e == pnp::NOT_FOUND && !pnp::bluetooth(true).values().any(|b| b.address.as_ref() == Some(m));
+                if let Err(e) = pnp::unpair(m)
+                    && !gone(e)
+                {
+                    self.snap.problem = Some(format!("Windows no dejó desconectar {title} (código {e}). Quítalo en la ventana de Bluetooth que se abrió."));
+                    shell::open_bluetooth();
+                    return;
+                }
+            }
+            None => shell::open_device_manager(),
+        }
+        let keys: Vec<String> = self.cfg.devices.keys().filter(|k| same(k)).cloned().collect();
+        for k in keys {
+            logic::forget(&mut self.cfg, &k);
+        }
+        self.snap.problem = None;
+        self.save();
+    }
+
+    fn run_setup(&mut self, boot: bool) {
+        if self.snap.running || self.cfg.setup.apps.is_empty() {
+            return;
+        }
+        if self.on_hold() {
+            self.snap.problem = Some("Primero revisa la configuración: hasta entonces la app no abre programas.".into());
+            return;
+        }
+        self.snap.running = true;
+        self.snap.run.clear();
+        let (apps, tx) = (self.cfg.setup.apps.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            desktop::init_shell_thread();
+            // Aunque falle, se avisa que terminó: si no, el botón se quedaría esperando.
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                runner::run(apps, boot, |id, state, learned| {
+                    let _ = tx.send(Cmd::SetupState(id, state, learned));
+                })
+            }));
+            let _ = tx.send(Cmd::SetupEnded { boot });
+        });
+    }
+
+    /// Al iniciar sesión la ventana está oculta: lo que no salió bien se avisa en la bandeja.
+    fn setup_ended(&mut self, boot: bool) {
+        self.snap.running = false;
+        let bad: Vec<String> = self
+            .cfg
+            .setup
+            .apps
+            .iter()
+            .filter(|a| self.snap.run.get(&a.id).is_some_and(|r| matches!(r, RunState::NoWindow | RunState::Denied | RunState::Moved)))
+            .map(|a| self.cfg.setup.title(a))
+            .collect();
+        if boot && !bad.is_empty() {
+            shell::balloon("Initial Setup terminó con pendientes", &format!("Revisa en la app: {}.", bad.join(", ")));
+        }
+    }
+
+    fn add_app(&mut self, target: Target) {
+        let Some(i) = self.snap.installed.as_ref().and_then(|all| all.iter().find(|i| i.target == target)).cloned() else { return };
+        self.snap.monitors = desktop::monitors();
+        let all = self.snap.installed.clone().unwrap_or_default();
+        let used = self.cfg.setup.apps.iter().filter(|a| a.target == target).count();
+        let open: Vec<_> = desktop::windows().into_iter().filter(|w| setup::owner(&all, w).is_some_and(|o| o.target == target)).collect();
+        let mut app = match setup::capture(open.get(used).map_or(&[], std::slice::from_ref), &all, &self.snap.monitors).pop() {
+            Some(a) => a,
+            None => {
+                let Some(m) = self.snap.monitors.iter().find(|m| m.primary).or(self.snap.monitors.first()) else { return };
+                let fixed = open.first().map(|w| !w.resizable);
+                let place: Place = setup::default_place(m, self.cfg.setup.apps.len());
+                StartApp { id: 0, name: i.name, target, exe: i.exe, fixed, account: None, place }
+            }
+        };
+        app.id = self.cfg.setup.next_id();
+        self.cfg.setup.apps.push(app);
+        self.save();
+    }
+
+    fn command(&mut self, c: Cmd) {
+        match c {
+            Cmd::Changed | Cmd::Quit(_) | Cmd::Uninstall(_) => {}
+            Cmd::Edit(f) => {
+                let before = self.cfg.clone();
+                f(&mut self.cfg);
+                if before.show_virtual && !self.cfg.show_virtual {
+                    drop_virtual(&mut self.cfg, &self.snap.current);
+                }
+                for (i, l) in [List::Output, List::Input, List::Display].into_iter().enumerate() {
+                    if before.list(l) != self.cfg.list(l) || before.auto != self.cfg.auto || before.calls != self.cfg.calls {
+                        self.trackers[i].reset();
+                    }
+                }
+                self.save();
+                if (Config { setup: before.setup.clone(), ..self.cfg.clone() }) == before {
+                    return;
+                }
+                // La ventana responde ya; aplicar un ajuste puede tardar si otro programa no contesta.
+                self.publish();
+                if before.mic_block != self.cfg.mic_block {
+                    self.guard_mics();
+                }
+                if before.show_virtual != self.cfg.show_virtual { self.scan() } else { self.apply() }
+            }
+            Cmd::ApplyVolume(k) => self.apply_volume(&k),
+            Cmd::TestSound(k) => {
+                if self.snap.sound.as_ref().is_some_and(|(_, t)| *t == SoundTest::Playing) {
+                    return;
+                }
+                let Some(id) = self.snap.device(&k).map(|d| d.sys_id.clone()) else { return };
+                // Si está en silencio pero tiene un volumen guardado, se usa: se pidió oírla.
+                if self.silent(&id) {
+                    self.apply_volume(&k);
+                }
+                if self.silent(&id) {
+                    self.snap.sound = Some((k, SoundTest::Silent));
+                    return;
+                }
+                self.snap.sound = Some((k.clone(), SoundTest::Playing));
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    win::init_com();
+                    let end = if sound::play(&id).is_ok() { SoundTest::Done } else { SoundTest::Failed };
+                    let _ = tx.send(Cmd::SoundDone(k, end));
+                });
+            }
+            Cmd::SoundDone(k, end) => self.snap.sound = Some((k, end)),
+            Cmd::UseNow(k) => {
+                let kind = self.snap.device(&k).and_then(|d| List::of(d.kind));
+                let i = match kind {
+                    Some(List::Output) => 0,
+                    Some(List::Input) => 1,
+                    Some(List::Display) => 2,
+                    _ => return,
+                };
+                self.activate(i, &k);
+                // Elegir una salida que no se oye no sirve de nada: toma el volumen que tiene fijado.
+                if i == 0 && self.snap.device(&k).is_some_and(|d| self.silent(&d.sys_id)) {
+                    self.apply_volume(&k);
+                    if self.snap.device(&k).is_some_and(|d| self.silent(&d.sys_id)) {
+                        self.snap.sound = Some((k.clone(), SoundTest::Silent));
+                    }
+                }
+                // La siguiente revisión lo ve como una elección manual y la respeta.
+                self.grace_until[i] = Instant::now();
+                self.apply();
+            }
+            Cmd::SearchUpdates { online } => {
+                self.snap.search = Search::Running;
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    win::init_com();
+                    let _ = tx.send(Cmd::UpdatesDone(updates::search(online).map_err(|e| e.message())));
+                });
+            }
+            Cmd::UpdatesDone(Ok(u)) => {
+                self.snap.updates = u;
+                self.snap.search = Search::Done(win::now());
+            }
+            Cmd::UpdatesDone(Err(_)) => self.snap.search = Search::Failed,
+            Cmd::Trust(phys) => {
+                for tag in ["kbd", "mouse"] {
+                    let k = format!("{tag}:{phys}");
+                    if self.cfg.devices.contains_key(&k) {
+                        self.cfg.trusted.insert(k);
+                    }
+                }
+                for e in self.snap.events.iter_mut().filter(|e| e.kind == EventKind::UnknownInput && e.key.as_ref() == Some(&phys)) {
+                    e.resolved = true;
+                }
+                self.save();
+                self.save_events();
+            }
+            Cmd::ForgetInWindows(key) => self.forget_in_windows(&key),
+            Cmd::Resolve(seen) => {
+                for e in self.snap.events.iter_mut().filter(|e| **e == *seen) {
+                    e.resolved = true;
+                }
+                self.save_events();
+            }
+            Cmd::ClearEvents => {
+                self.snap.events.retain(|e| !e.resolved);
+                self.save_events();
+            }
+            Cmd::KeepConfig => self.settle_tamper(),
+            Cmd::AcceptConfig => {
+                if let Some(c) = self.store.read_outside() {
+                    self.cfg = c;
+                    self.settle_tamper();
+                } else {
+                    self.snap.problem = Some("El archivo modificado no se puede leer. Restaura tu versión.".into());
+                }
+            }
+            Cmd::LoadApps => {
+                if !std::mem::replace(&mut self.loading, true) {
+                    let (tx, known) = (self.tx.clone(), self.cfg.setup.apps.clone());
+                    std::thread::spawn(move || {
+                        desktop::init_shell_thread();
+                        let mut all = desktop::installed();
+                        for a in known {
+                            if !all.iter().any(|i| i.target == a.target) {
+                                all.push(desktop::describe_target(&a.name, &a.target));
+                            }
+                        }
+                        let _ = tx.send(Cmd::AppsLoaded(all));
+                    });
+                }
+            }
+            Cmd::AppsLoaded(all) => {
+                self.loading = false;
+                self.snap.installed = Some(Arc::new(all));
+            }
+            Cmd::AddApp(t) => self.add_app(t),
+            Cmd::Capture => {
+                self.snap.monitors = desktop::monitors();
+                let all = self.snap.installed.clone().unwrap_or_default();
+                self.cfg.setup.apps = setup::capture(&desktop::windows(), &all, &self.snap.monitors);
+                self.snap.run.clear();
+                self.save();
+                // Trae el ícono de los que no están en el menú Inicio.
+                if self.cfg.setup.apps.iter().any(|a| !all.iter().any(|i| i.target == a.target)) {
+                    self.command(Cmd::LoadApps);
+                }
+            }
+            Cmd::RunSetup => self.run_setup(false),
+            Cmd::SetupState(id, state, learned) => {
+                self.snap.run.insert(id, state);
+                if let (Some(l), Some(a)) = (learned, self.cfg.setup.get_mut(id)) {
+                    let before = a.clone();
+                    a.fixed = Some(l.fixed);
+                    if l.fixed {
+                        (a.place.at.w, a.place.at.h) = l.size;
+                    }
+                    if *a != before {
+                        self.save();
+                    }
+                }
+            }
+            Cmd::SetupEnded { boot } => self.setup_ended(boot),
+            Cmd::SetAutostart(on) => {
+                if !shell::set_autostart(on) {
+                    self.snap.problem = Some("Windows no dejó cambiar el inicio automático.".into());
+                }
+            }
+        }
+    }
+}

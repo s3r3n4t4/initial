@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Initial" version="1.0.0.0" processorArchitecture="amd64"/>
+  <description>Initial</description>
+  <!-- Nunca pide permisos de administrador. -->
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 y 11 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <asmv3:application>
+    <asmv3:windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </asmv3:windowsSettings>
+  </asmv3:application>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+  <!-- Windows busca primero junto al programa. Con esto, un archivo con uno de estos nombres en Descargas no se carga. -->
+  <file name="apphelp.dll" loadFrom="%SystemRoot%\system32\apphelp.dll"/>
+  <file name="audioses.dll" loadFrom="%SystemRoot%\system32\audioses.dll"/>
+  <file name="bcp47langs.dll" loadFrom="%SystemRoot%\system32\bcp47langs.dll"/>
+  <file name="bcrypt.dll" loadFrom="%SystemRoot%\system32\bcrypt.dll"/>
+  <file name="bcryptprimitives.dll" loadFrom="%SystemRoot%\system32\bcryptprimitives.dll"/>
+  <file name="bluetoothapis.dll" loadFrom="%SystemRoot%\system32\bluetoothapis.dll"/>
+  <file name="cfgmgr32.dll" loadFrom="%SystemRoot%\system32\cfgmgr32.dll"/>
+  <file name="cldapi.dll" loadFrom="%SystemRoot%\system32\cldapi.dll"/>
+  <file name="crypt32.dll" loadFrom="%SystemRoot%\system32\crypt32.dll"/>
+  <file name="cryptbase.dll" loadFrom="%SystemRoot%\system32\cryptbase.dll"/>
+  <file name="cryptnet.dll" loadFrom="%SystemRoot%\system32\cryptnet.dll"/>
+  <file name="cryptsp.dll" loadFrom="%SystemRoot%\system32\cryptsp.dll"/>
+  <file name="d3d11.dll" loadFrom="%SystemRoot%\system32\d3d11.dll"/>
+  <file name="dataexchange.dll" loadFrom="%SystemRoot%\system32\dataexchange.dll"/>
+  <file name="dcomp.dll" loadFrom="%SystemRoot%\system32\dcomp.dll"/>
+  <file name="devobj.dll" loadFrom="%SystemRoot%\system32\devobj.dll"/>
+  <file name="dpapi.dll" loadFrom="%SystemRoot%\system32\dpapi.dll"/>
+  <file name="drvstore.dll" loadFrom="%SystemRoot%\system32\drvstore.dll"/>
+  <file name="dwmapi.dll" loadFrom="%SystemRoot%\system32\dwmapi.dll"/>
+  <file name="dxcore.dll" loadFrom="%SystemRoot%\system32\dxcore.dll"/>
+  <file name="dxgi.dll" loadFrom="%SystemRoot%\system32\dxgi.dll"/>
+  <file name="edputil.dll" loadFrom="%SystemRoot%\system32\edputil.dll"/>
+  <file name="explorerframe.dll" loadFrom="%SystemRoot%\system32\explorerframe.dll"/>
+  <file name="glu32.dll" loadFrom="%SystemRoot%\system32\glu32.dll"/>
+  <file name="iertutil.dll" loadFrom="%SystemRoot%\system32\iertutil.dll"/>
+  <file name="iphlpapi.dll" loadFrom="%SystemRoot%\system32\iphlpapi.dll"/>
+  <file name="kernel.appcore.dll" loadFrom="%SystemRoot%\system32\kernel.appcore.dll"/>
+  <file name="linkinfo.dll" loadFrom="%SystemRoot%\system32\linkinfo.dll"/>
+  <file name="mlang.dll" loadFrom="%SystemRoot%\system32\mlang.dll"/>
+  <file name="mmdevapi.dll" loadFrom="%SystemRoot%\system32\mmdevapi.dll"/>
+  <file name="mpr.dll" loadFrom="%SystemRoot%\system32\mpr.dll"/>
+  <file name="msasn1.dll" loadFrom="%SystemRoot%\system32\msasn1.dll"/>
+  <file name="mswsock.dll" loadFrom="%SystemRoot%\system32\mswsock.dll"/>
+  <file name="netapi32.dll" loadFrom="%SystemRoot%\system32\netapi32.dll"/>
+  <file name="netutils.dll" loadFrom="%SystemRoot%\system32\netutils.dll"/>
+  <file name="ntmarta.dll" loadFrom="%SystemRoot%\system32\ntmarta.dll"/>
+  <file name="oleacc.dll" loadFrom="%SystemRoot%\system32\oleacc.dll"/>
+  <file name="opengl32.dll" loadFrom="%SystemRoot%\system32\opengl32.dll"/>
+  <file name="powrprof.dll" loadFrom="%SystemRoot%\system32\powrprof.dll"/>
+  <file name="profapi.dll" loadFrom="%SystemRoot%\system32\profapi.dll"/>
+  <file name="propsys.dll" loadFrom="%SystemRoot%\system32\propsys.dll"/>
+  <file name="rsaenh.dll" loadFrom="%SystemRoot%\system32\rsaenh.dll"/>
+  <file name="samcli.dll" loadFrom="%SystemRoot%\system32\samcli.dll"/>
+  <file name="secur32.dll" loadFrom="%SystemRoot%\system32\secur32.dll"/>
+  <file name="slc.dll" loadFrom="%SystemRoot%\system32\slc.dll"/>
+  <file name="srvcli.dll" loadFrom="%SystemRoot%\system32\srvcli.dll"/>
+  <file name="sspicli.dll" loadFrom="%SystemRoot%\system32\sspicli.dll"/>
+  <file name="sxs.dll" loadFrom="%SystemRoot%\system32\sxs.dll"/>
+  <file name="textinputframework.dll" loadFrom="%SystemRoot%\system32\textinputframework.dll"/>
+  <file name="twinapi.appcore.dll" loadFrom="%SystemRoot%\system32\twinapi.appcore.dll"/>
+  <file name="uiautomationcore.dll" loadFrom="%SystemRoot%\system32\uiautomationcore.dll"/>
+  <file name="umpdc.dll" loadFrom="%SystemRoot%\system32\umpdc.dll"/>
+  <file name="urlmon.dll" loadFrom="%SystemRoot%\system32\urlmon.dll"/>
+  <file name="userenv.dll" loadFrom="%SystemRoot%\system32\userenv.dll"/>
+  <file name="uxtheme.dll" loadFrom="%SystemRoot%\system32\uxtheme.dll"/>
+  <file name="version.dll" loadFrom="%SystemRoot%\system32\version.dll"/>
+  <file name="virtdisk.dll" loadFrom="%SystemRoot%\system32\virtdisk.dll"/>
+  <file name="wevtapi.dll" loadFrom="%SystemRoot%\system32\wevtapi.dll"/>
+  <file name="windowscodecs.dll" loadFrom="%SystemRoot%\system32\windowscodecs.dll"/>
+  <file name="wininet.dll" loadFrom="%SystemRoot%\system32\wininet.dll"/>
+  <file name="winmm.dll" loadFrom="%SystemRoot%\system32\winmm.dll"/>
+  <file name="winsta.dll" loadFrom="%SystemRoot%\system32\winsta.dll"/>
+  <file name="wintrust.dll" loadFrom="%SystemRoot%\system32\wintrust.dll"/>
+  <file name="wintypes.dll" loadFrom="%SystemRoot%\system32\wintypes.dll"/>
+  <file name="wkscli.dll" loadFrom="%SystemRoot%\system32\wkscli.dll"/>
+  <file name="wldp.dll" loadFrom="%SystemRoot%\system32\wldp.dll"/>
+  <file name="wtsapi32.dll" loadFrom="%SystemRoot%\system32\wtsapi32.dll"/>
+  <file name="wuapi.dll" loadFrom="%SystemRoot%\system32\wuapi.dll"/>
+  <file name="wusys.dll" loadFrom="%SystemRoot%\system32\wusys.dll"/>
+</assembly>
