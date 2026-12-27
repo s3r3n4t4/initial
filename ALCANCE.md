@@ -6,7 +6,7 @@ Antes se llamaba Accesories Gateway.
 - **Initial Setup** ("Setup inicial" en el menú): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
 - **Initial Accesories** ("Accesorios" en el menú, que se abre y se cierra con sus secciones): qué accesorios están conectados, cuál se usa primero y con qué configuración.
 
-Estado: 0.5.0, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
+Estado: 0.5.1, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
 
 Idiomas: español, inglés, portugués, chino, alemán y francés, en Configuración. La primera vez usa el de Windows, o inglés si no es uno de ellos. Los textos van dentro del programa; las letras chinas son las de Windows.
 

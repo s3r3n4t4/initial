@@ -273,10 +273,6 @@ impl App {
         let apps = &l.apps;
         dotted(ui, 30.0, |ui| {
             section(ui, t!("Tu Setup inicial de sistema"), t!("Arrastra cada programa a su lugar y usa sus orillas para cambiar el tamaño."));
-            if !s.setup_works() {
-                self.off_note(ui, t!("Setup inicial está apagado: nada se abre solo al iniciar."));
-                ui.add_space(16.0);
-            }
             self.layout_cards(ui, s, l);
             ui.add_space(16.0);
             ui.horizontal(|ui| {

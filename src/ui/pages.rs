@@ -58,14 +58,12 @@ pub(super) fn other_updates(s: &Snapshot) -> Vec<&DriverUpdate> {
 }
 
 impl App {
-    fn paused(&mut self, ui: &mut Ui) {
-        self.off_note(ui, t!("Accesorios está apagado: decide Windows."));
-    }
-
+    /// Quién decide cuál se usa. Con Accesorios apagado lo dice el aviso de arriba.
     fn state_note(&mut self, ui: &mut Ui, s: &Snapshot, i: usize, l: List) {
         if !s.config.auto {
-            self.paused(ui);
-        } else if s.manual[i] {
+            return;
+        }
+        if s.manual[i] {
             text(ui, t!("Lo elegiste a mano. Se respeta hasta que lo desconectes o conectes uno que vaya primero en tu lista."), W::Regular, 17.0, BODY);
             if primary(ui, t!("Volver a la prioridad")).clicked()
                 && let Some(k) = s.config.list(l).iter().find(|k| s.device(k).is_some())
@@ -93,10 +91,7 @@ impl App {
             _ => (t!("No hay micrófono"), t!("en uso.").to_string()),
         };
         hero(ui, top, &accent, |ui| {
-            // Bloqueados, no decide Windows: el bloqueo sigue aunque Accesorios esté apagado.
-            if !blocked || s.config.auto {
-                self.state_note(ui, s, 1, List::Input);
-            }
+            self.state_note(ui, s, 1, List::Input);
             // Al bloquear, el botón para quitarlo queda en la franja superior de todas las secciones.
             if !blocked && primary(ui, t!("Bloquear micrófonos")).clicked() {
                 self.engine.edit(|c| c.mic_block = true);
@@ -148,10 +143,9 @@ impl App {
 
     pub(super) fn mouse(&mut self, ui: &mut Ui, s: &Snapshot) {
         hero(ui, t!("Tu puntero va a"), &t!("{0} de 20.", s.mouse.speed), |ui| {
-            if !s.config.auto {
-                return self.paused(ui);
+            if s.config.auto {
+                text(ui, t!("Windows usa un solo ajuste para todos. La app aplica el perfil del primero de la lista que esté conectado."), W::Regular, 17.0, BODY);
             }
-            text(ui, t!("Windows usa un solo ajuste para todos. La app aplica el perfil del primero de la lista que esté conectado."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {
             self.list(ui, s, List::Mouse);
@@ -162,9 +156,6 @@ impl App {
     pub(super) fn keyboard(&mut self, ui: &mut Ui, s: &Snapshot) {
         let now = s.layout.and_then(|h| s.layouts.iter().find(|x| x.0 == h)).map_or(t!("sin detectar"), |x| language(&x.1));
         hero(ui, t!("Tu teclado predeterminado:"), &t!("{0}.", now), |ui| {
-            if !s.config.auto {
-                return self.paused(ui);
-            }
             text(ui, t!("Elige con qué idioma y distribución quieres escribir en cada teclado."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {

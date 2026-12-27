@@ -191,15 +191,18 @@ impl App {
         }
     }
 
-    /// Avisa que una función está apagada y lleva a donde se enciende.
-    fn off_note(&mut self, ui: &mut Ui, what: &str) {
-        ui.horizontal(|ui| {
-            text(ui, what, W::Regular, 15.0, BODY);
-            ui.add_space(6.0);
-            if secondary(ui, t!("Ir a Configuración")).clicked() {
-                self.go(Page::Settings);
-            }
-        });
+    /// Avisa que la función de esta página no está activa y lleva a donde se activa.
+    fn off_notice(&mut self, ui: &mut Ui, s: &Snapshot) {
+        let (title, help) = match self.page {
+            Page::Settings => return,
+            Page::Desk if !s.setup_works() => (t!("Setup inicial aún no está activo"), t!("Tus programas no se abren solos al iniciar. Ve a Configuración y actívalo.")),
+            Page::Desk => return,
+            _ if !s.config.auto => (t!("Accesorios aún no está activo"), t!("Initial no aplica tu prioridad, tu volumen ni tus perfiles. Ve a Configuración y actívalo.")),
+            _ => return,
+        };
+        if notice(ui, SURFACE, [INK, MUTED], title, help, |ui| primary(ui, t!("Ir a Configuración")).clicked()) {
+            self.go(Page::Settings);
+        }
     }
 
     fn notices(&mut self, ui: &mut Ui, s: &Snapshot) {
@@ -209,21 +212,9 @@ impl App {
             } else {
                 (t!("El bloqueo de micrófonos está incompleto"), t!("Windows no dejó silenciar alguno. Desconéctalo si necesitas privacidad."))
             };
-            band(ui, INK, 16.0, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width() - 240.0);
-                        text(ui, title, W::Semi, 17.0, BG);
-                        ui.add_space(2.0);
-                        text(ui, help, W::Regular, 14.0, Color32::from_rgb(0x9a, 0xa1, 0xb0));
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if secondary(ui, t!("Desbloquear micrófonos")).clicked() {
-                            self.engine.edit(|c| c.mic_block = false);
-                        }
-                    });
-                });
-            });
+            if notice(ui, INK, [BG, Color32::from_rgb(0x9a, 0xa1, 0xb0)], title, help, |ui| secondary(ui, t!("Desbloquear micrófonos")).clicked()) {
+                self.engine.edit(|c| c.mic_block = false);
+            }
         }
         if self.updated {
             band(ui, SURFACE, 20.0, |ui| {
@@ -288,7 +279,25 @@ impl App {
                 });
             });
         }
+        // Junto a la página, porque habla de ella.
+        self.off_notice(ui, s);
     }
+}
+
+/// Aviso a todo el ancho: título, explicación y, a la derecha, su botón. `inks`: colores del título y la explicación.
+fn notice(ui: &mut Ui, fill: Color32, inks: [Color32; 2], title: &str, help: &str, button: impl FnOnce(&mut Ui) -> bool) -> bool {
+    band(ui, fill, 16.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - 240.0);
+                text(ui, title, W::Semi, 17.0, inks[0]);
+                ui.add_space(2.0);
+                text(ui, help, W::Regular, 14.0, inks[1]);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), button).inner
+        })
+        .inner
+    })
 }
 
 /// Franja a todo el ancho con el contenido centrado.
@@ -712,14 +721,21 @@ mod tests {
     }
 
     #[test]
-    fn a_section_that_is_off_leads_to_settings() {
-        for page in [Page::Desk, Page::Output, Page::Mics, Page::Displays, Page::Mouse, Page::Keyboard] {
+    fn a_section_that_is_off_says_so_and_leads_to_settings() {
+        for (page, _) in ACCESSORIES.into_iter().chain([(Page::Desk, "")]) {
+            let title = if page == Page::Desk { "Setup inicial aún no está activo" } else { "Accesorios aún no está activo" };
             let (mut app, _rx, mut config) = app(&["a"]);
             app.page = page;
-            config.auto = false;
-            let s = Snapshot { config, ready: true, ..Default::default() };
-            click_through(&mut app, &s, &["Ir a Configuración"]);
+            (config.auto, config.setup.on) = (false, false);
+            let off = Snapshot { config: config.clone(), ready: true, ..Default::default() };
+            assert!(place_of(&click_through(&mut app, &off, &[]), title).is_some(), "{page:?}");
+            let seen = click_through(&mut app, &off, &["Ir a Configuración"]);
             assert_eq!(app.page, Page::Settings, "{page:?}");
+            assert!(place_of(&seen, "Ir a Configuración").is_none());
+            // Activa, ya no dice nada.
+            (config.auto, config.setup.on, app.page) = (true, true, page);
+            let on = Snapshot { config, ready: true, autostart: true, ..Default::default() };
+            assert!(place_of(&click_through(&mut app, &on, &[]), "Ir a Configuración").is_none(), "{page:?}");
         }
     }
 

@@ -26,6 +26,10 @@ Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no 
 
 ## Versiones
 
+### 0.5.1
+
+- **Avisos más claros:** si Setup inicial o Accesorios aún no están activos, un aviso arriba de sus secciones lo dice y te lleva a Configuración para activarlos.
+
 ### 0.5.0
 
 - **Un solo menú:** "Setup inicial" y "Accesorios" ahora están en el menú lateral, sin pestañas. Accesorios se abre y se cierra para mostrar sus secciones.

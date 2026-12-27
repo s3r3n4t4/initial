@@ -49,7 +49,7 @@ Son lo primero en Configuración:
 - **"Activar setup inicial"**: abre y acomoda tus programas al entrar a tu sesión.
 - **"Activar accesorios"**: aplica tu orden, volumen y perfiles. Apagado, la app no cambia nada: el mouse y el teclado regresan a como los tenía Windows, y el audio y la pantalla principal se quedan como están hasta que tú o Windows los cambien.
 
-Si uno está apagado, las secciones que dependen de él lo dicen y te llevan a Configuración. Cámaras, Monitoreo y Drivers funcionan igual.
+Si uno no está activo, un aviso arriba de sus secciones lo dice y te lleva a Configuración. Cámaras, Monitoreo y Drivers siguen mostrando su información.
 
 ## Dispositivos anteriores
 
