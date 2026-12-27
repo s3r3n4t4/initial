@@ -1,6 +1,6 @@
 # Initial
 
-[![Versión](https://img.shields.io/github/v/release/s3r3n4t4/initial?style=for-the-badge&logo=github&label=versi%C3%B3n&color=2448ff)](https://github.com/s3r3n4t4/initial/releases/latest)
+[![Versión](https://img.shields.io/badge/versi%C3%B3n-0.5.1-2448ff?style=for-the-badge&logo=github)](https://github.com/s3r3n4t4/initial/releases/latest)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge)](https://github.com/s3r3n4t4/initial/releases/latest)
 [![Licencia MIT](https://img.shields.io/badge/licencia-MIT-3DA639?style=for-the-badge)](LICENSE)
 
