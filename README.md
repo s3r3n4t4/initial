@@ -16,7 +16,7 @@ Descarga la versión más reciente en [Releases](https://github.com/s3r3n4t4/ini
 
 Soporte: [@salazarparis en X](https://x.com/salazarparis).
 
-## Así se ve
+## Screenshots
 
 **Setup inicial:** eliges qué programas se abren, en qué monitor y de qué tamaño.
 
