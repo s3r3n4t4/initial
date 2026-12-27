@@ -177,6 +177,33 @@ pub fn bring(hwnd: isize) {
     shell::show_window(hwnd, true);
 }
 
+/// Ordena esas ventanas entre sí, de adelante hacia atrás. No activa ninguna ni las pone delante de otras
+/// que ya estaban delante de todas ellas.
+pub fn stack(order: &[isize]) {
+    unsafe {
+        let topmost = |h: HWND| GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+        // Las que siempre van encima tienen su propio orden, y ponerse detrás de una las contagia.
+        let usable = |h: HWND| IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !IsHungAppWindow(h).as_bool() && !topmost(h);
+        let want: Vec<isize> = order.iter().copied().filter(|h| usable(HWND(*h as *mut _))).collect();
+        let now: Vec<isize> = windows().into_iter().map(|w| w.hwnd).filter(|h| want.contains(h)).collect();
+        if now.len() < 2 || now == want {
+            return;
+        }
+        let put = |h: isize, after: HWND| SetWindowPos(HWND(h as *mut _), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER).is_ok();
+        if now[0] != want[0] {
+            let above = GetWindow(HWND(now[0] as *mut _), GW_HWNDPREV).ok().filter(|h| !topmost(*h));
+            put(want[0], above.unwrap_or(HWND_TOP));
+        }
+        let mut last = want[0];
+        for h in &want[1..] {
+            // Una de administrador no se deja mover: la siguiente va detrás de la anterior.
+            if put(*h, HWND(last as *mut _)) {
+                last = *h;
+            }
+        }
+    }
+}
+
 /// Si alguien la está arrastrando en este momento.
 pub fn being_moved(hwnd: isize) -> bool {
     unsafe {

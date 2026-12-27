@@ -34,7 +34,16 @@ pub(super) fn dotted(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn section(ui: &mut Ui, title: &str, sub: &str) {
-    heading(ui, title, 32.0, INK);
+    titled(ui, title, 32.0, sub);
+}
+
+/// Una parte de una página que ya tiene su título grande.
+fn subsection(ui: &mut Ui, title: &str, sub: &str) {
+    titled(ui, title, 22.0, sub);
+}
+
+fn titled(ui: &mut Ui, title: &str, size: f32, sub: &str) {
+    heading(ui, title, size, INK);
     ui.add_space(6.0);
     muted(ui, sub);
     ui.add_space(22.0);
@@ -174,8 +183,11 @@ impl App {
         hero(ui, a, &b, |ui| {
             text(ui, t!("Complementa a Microsoft Defender. Avisa, pero no bloquea ni elimina nada."), W::Regular, 17.0, BODY);
         });
-        band(ui, BG, 8.0, |ui| {
-            for e in s.events.iter().filter(|e| !e.resolved && e.kind != EventKind::ConfigTampered) {
+        let open: Vec<_> = s.events.iter().filter(|e| !e.resolved && e.kind != EventKind::ConfigTampered).collect();
+        // Sin avisos no se deja su franja vacía: la lista queda a la misma distancia que en las demás páginas.
+        let gap = if open.is_empty() { 0.0 } else { 8.0 };
+        band(ui, BG, gap, |ui| {
+            for e in open {
                 rule(ui);
                 ui.add_space(22.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -203,8 +215,8 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
             }
         });
-        band(ui, BG, 24.0, |ui| {
-            section(ui, t!("Micrófono y cámara"), t!("Quién los usa ahora y quién los usó antes, según el registro de Windows."));
+        band(ui, BG, 8.0, |ui| {
+            subsection(ui, t!("Micrófono y cámara"), t!("Quién los usa ahora y quién los usó antes, según el registro de Windows."));
             rule(ui);
             if s.usage.is_empty() {
                 ui.add_space(16.0);
@@ -222,9 +234,9 @@ impl App {
                 plain_row(ui, Some(kind), &u.app, &u.path, &state, u.stop.is_none());
             }
         });
-        ui.add_space(24.0);
-        band(ui, SURFACE, 48.0, |ui| {
-            section(ui, t!("Historial"), t!("Se guarda solo en esta PC."));
+        ui.add_space(40.0);
+        band(ui, SURFACE, 32.0, |ui| {
+            subsection(ui, t!("Historial"), t!("Se guarda solo en esta PC."));
             rule(ui);
             let old: Vec<_> = s.events.iter().filter(|e| e.resolved).collect();
             if old.is_empty() {

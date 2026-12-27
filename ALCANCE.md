@@ -19,6 +19,7 @@ Idiomas: español, inglés, portugués, chino, alemán y francés, en Configurac
 - Se cambia el tamaño desde las orillas. Se pega a bordes, mitades, tercios y otras ventanas.
 - Si el programa no permite cambiar su tamaño, solo se elige la posición. Se detecta al ver su ventana por primera vez.
 - Cada programa puede abrir normal, maximizado o minimizado. A uno minimizado también se le elige el tamaño, que es el que tendrá al restaurarlo. Uno agregado mientras está minimizado se guarda normal.
+- El orden de la lista dice qué ventana va delante: la 1 delante de todas. Se aplica al abrir y al probar, sin quitarle el foco a la que se usa. No cuenta para las minimizadas ni para las que otro programa mantiene siempre encima.
 - "Usar lo que tengo abierto" copia las ventanas actuales. "Probar ahora" abre lo que falte y acomoda todo.
 - Al iniciar sesión abre los programas, espera su ventana y la acomoda. Vigila cada una hasta 9 segundos, porque algunas se mueven solas al abrir, y después no la vuelve a tocar.
 - Al iniciar sesión avisa dos veces: cuando empieza a abrir los programas y cuando todos quedaron en su lugar. Si alguno no pudo, el segundo aviso dice cuál. Solo lo que hay que revisar lleva ícono de advertencia.

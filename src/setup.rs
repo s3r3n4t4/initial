@@ -269,11 +269,31 @@ impl Layout {
         }
     }
     fn numbered(&self, a: &StartApp, name: String) -> String {
-        let same: Vec<u32> = self.apps.iter().filter(|o| o.key() == a.key()).map(|o| o.id).collect();
+        // Por el orden en que se agregaron: cambiar quién va delante no les cambia el nombre.
+        let mut same: Vec<u32> = self.apps.iter().filter(|o| o.key() == a.key()).map(|o| o.id).collect();
+        same.sort_unstable();
         match same.iter().position(|i| *i == a.id) {
             Some(n) if same.len() > 1 => format!("{name} ({})", n + 1),
             _ => name,
         }
+    }
+    /// Los programas de adelante hacia atrás. `apps` va al revés: el último se dibuja encima.
+    pub fn front_first(&self) -> impl Iterator<Item = &StartApp> {
+        self.apps.iter().rev()
+    }
+    /// Pone una ventana justo delante de `behind`, o detrás de todas.
+    pub fn put_before(&mut self, id: u32, behind: Option<u32>) {
+        let find = |apps: &[StartApp], id: u32| apps.iter().position(|a| a.id == id);
+        if behind == Some(id) {
+            return;
+        }
+        let Some(from) = find(&self.apps, id) else { return };
+        let a = self.apps.remove(from);
+        let at = match behind {
+            Some(b) => find(&self.apps, b).map_or(from, |i| i + 1),
+            None => 0,
+        };
+        self.apps.insert(at, a);
     }
     /// Regresa programas eliminados a su lugar en la lista, sin tocar los demás.
     pub fn restore(&mut self, removed: Vec<(usize, StartApp)>) {
@@ -592,6 +612,27 @@ mod tests {
         assert_eq!(score(&app("x"), r"C:\Program Files\a.exe", &win(r"C:\Program Files\Otro\b.exe", "")), 0);
         assert_eq!(score(&app("x"), "", &win("", "")), 0);
         assert_eq!(score(&Target::Exe(chrome.into()), "", &win(chrome, "")), 3);
+    }
+
+    #[test]
+    fn windows_change_who_is_in_front_and_keep_their_name() {
+        let app = |id: u32| StartApp { id, name: "Uno".into(), target: Target::Exe("uno".into()), exe: String::new(), fixed: None, account: None, place: Place::default() };
+        let start = Layout { apps: vec![app(1), app(2), app(3)], ..Default::default() };
+        let order = |id, behind| {
+            let mut l = start.clone();
+            l.put_before(id, behind);
+            l.front_first().map(|a| a.id).collect::<Vec<_>>()
+        };
+        assert_eq!(start.front_first().map(|a| a.id).collect::<Vec<_>>(), [3, 2, 1]);
+        assert_eq!(order(1, Some(3)), [1, 3, 2]);
+        assert_eq!(order(1, Some(2)), [3, 1, 2]);
+        assert_eq!(order(3, None), [2, 1, 3]);
+        assert_eq!(order(2, Some(2)), [3, 2, 1]);
+        // La de referencia ya no está: nada cambia.
+        assert_eq!(order(2, Some(9)), [3, 2, 1]);
+        let mut l = start.clone();
+        l.put_before(1, Some(3));
+        assert_eq!(l.front_first().map(|a| l.title(a)).collect::<Vec<_>>(), ["Uno (1)", "Uno (3)", "Uno (2)"]);
     }
 
     #[test]

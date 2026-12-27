@@ -8,6 +8,54 @@ use crate::model::*;
 use crate::win::local_day;
 use eframe::egui::*;
 
+/// Lo que ordena una fila: puntos para arrastrarla, su número y las flechas.
+/// Devuelve cuántos lugares la mueven las flechas y la zona de donde se arrastra.
+pub(super) struct Turn<'a> {
+    pub id: Id,
+    pub i: usize,
+    pub total: usize,
+    pub name: &'a str,
+    pub moving: bool,
+    pub ink: Color32,
+}
+
+pub(super) fn order_tools(ui: &Ui, rect: Rect, t: Turn) -> (isize, Response) {
+    let grip = Rect::from_min_size(rect.min, vec2(36.0, ROW));
+    let g = ui.interact(grip, t.id.with("mover"), Sense::drag()).on_hover_cursor(CursorIcon::Grab);
+    if g.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    let mut by = 0;
+    if t.total > 1 {
+        let half = vec2(24.0, ROW / 2.0);
+        let above = pos2(rect.left() + 36.0, rect.top());
+        if arrow(ui, Rect::from_min_size(above, half), t.id.with("subir"), true, t.i > 0, &t!("Subir {0}", t.name), &t!("Subir al lugar {0}", t.i)) {
+            by = -1;
+        }
+        let below = above + vec2(0.0, half.y);
+        if arrow(ui, Rect::from_min_size(below, half), t.id.with("bajar"), false, t.i + 1 < t.total, &t!("Bajar {0}", t.name), &t!("Bajar al lugar {0}", t.i + 2)) {
+            by = 1;
+        }
+    }
+    let (p, c) = (ui.painter(), rect.center().y);
+    let dot = if g.hovered() || t.moving { INK } else { Color32::from_rgb(0xc4, 0xc8, 0xd2) };
+    for y in [-5.0, 0.0, 5.0] {
+        for x in [5.0, 10.0] {
+            p.circle_filled(pos2(rect.left() + x, c + y), 1.3, dot);
+        }
+    }
+    p.text(pos2(rect.left() + 29.0, c), Align2::CENTER_CENTER, (t.i + 1).to_string(), font(W::Semi, 14.0), t.ink);
+    (by, g)
+}
+
+/// Línea azul donde caerá la fila que se arrastra. Devuelve ese lugar.
+pub(super) fn drop_line(ui: &Ui, heads: &[Rect], p: Pos2) -> usize {
+    let at = heads.iter().position(|r| p.y < r.center().y).unwrap_or(heads.len());
+    let y = heads.get(at).map(|r| r.top()).unwrap_or_else(|| ui.min_rect().bottom());
+    ui.painter().hline(heads[0].x_range(), y, Stroke::new(3.0, ACCENT));
+    at
+}
+
 impl App {
     /// Filas de una lista, en orden de prioridad.
     pub(super) fn list(&mut self, ui: &mut Ui, s: &Snapshot, l: List) {
@@ -25,12 +73,9 @@ impl App {
             heads.push(rect);
             released = released.or(drop.then(|| key.clone()));
         }
-        // Línea azul donde caerá la fila.
         let dragged = self.drag.clone().filter(|k| keys.contains(k));
         if let (Some(key), Some(p)) = (dragged, ui.ctx().pointer_latest_pos()) {
-            let at = heads.iter().position(|r| p.y < r.center().y).unwrap_or(keys.len());
-            let y = heads.get(at).map(|r| r.top()).unwrap_or_else(|| ui.min_rect().bottom());
-            ui.painter().hline(heads[0].x_range(), y, Stroke::new(3.0, ACCENT));
+            let at = drop_line(ui, &heads, p);
             if released.is_some() {
                 let before = keys.get(at).cloned();
                 self.drag = None;
@@ -56,43 +101,21 @@ impl App {
 
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, saved.title()));
-        let grip = Rect::from_min_size(rect.min, vec2(36.0, ROW));
-        let g = ui.interact(grip, id.with("mover"), Sense::drag()).on_hover_cursor(CursorIcon::Grab);
-        if g.drag_started() {
-            self.drag = Some(key.to_string());
-        }
-        if g.dragged() {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        }
-
-        let half = vec2(24.0, ROW / 2.0);
-        let arrows = pos2(rect.left() + 36.0, rect.top());
-        let name = saved.title();
-        if total > 1 {
-            if arrow(ui, Rect::from_min_size(arrows, half), id.with("subir"), true, i > 0, &t!("Subir {0}", name), &t!("Subir al lugar {0}", i)) {
-                self.engine.edit(shift(l, key.to_string(), -1));
-            }
-            let below = arrows + vec2(0.0, half.y);
-            if arrow(ui, Rect::from_min_size(below, half), id.with("bajar"), false, i + 1 < total, &t!("Bajar {0}", name), &t!("Bajar al lugar {0}", i + 2)) {
-                self.engine.edit(shift(l, key.to_string(), 1));
-            }
-        }
-
-        let p = ui.painter();
         let moving = self.drag.as_deref() == Some(key);
         if moving {
-            p.rect_filled(rect, 0, SURFACE);
+            ui.painter().rect_filled(rect, 0, SURFACE);
         }
         let dim = live.is_none();
         let ink = if dim { MUTED } else { INK };
-        let c = rect.center().y;
-        let dot = if g.hovered() || moving { INK } else { Color32::from_rgb(0xc4, 0xc8, 0xd2) };
-        for y in [-5.0, 0.0, 5.0] {
-            for x in [5.0, 10.0] {
-                p.circle_filled(pos2(rect.left() + x, c + y), 1.3, dot);
-            }
+        let (by, g) = order_tools(ui, rect, Turn { id, i, total, name: saved.title(), moving, ink });
+        if by != 0 {
+            self.engine.edit(shift(l, key.to_string(), by));
         }
-        p.text(pos2(rect.left() + 29.0, c), Align2::CENTER_CENTER, (i + 1).to_string(), font(W::Semi, 14.0), ink);
+        if g.drag_started() {
+            self.drag = Some(key.to_string());
+        }
+        let p = ui.painter();
+        let c = rect.center().y;
         icon(p, Rect::from_center_size(pos2(rect.left() + 79.0, c), vec2(30.0, 30.0)), saved.kind, dim);
 
         // Todo en una línea: nombre, tipo y conexión, estado.

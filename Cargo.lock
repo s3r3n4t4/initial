@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "initial"
-version = "0.5.2"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "raw-window-handle",

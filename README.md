@@ -18,9 +18,9 @@ Soporte: [@salazarparis en X](https://x.com/salazarparis).
 
 ## Screenshots
 
-**Setup inicial:** eliges qué programas se abren, en qué monitor y de qué tamaño.
+**Setup inicial:** eliges qué programas se abren, en qué monitor, de qué tamaño y cuál va delante.
 
-![Setup inicial: dos monitores dibujados a escala, con Claude y tres ventanas de Chrome en su lugar, y la lista de programas debajo](assets/capturas/setup-inicial.png)
+![Setup inicial: dos monitores dibujados a escala, con Claude y tres ventanas de Chrome numeradas según cuál va delante, y el renglón de la elegida marcado en azul claro](assets/capturas/setup-inicial.png)
 
 **Accesorios:** se usa el primero de la lista que esté conectado.
 
@@ -35,6 +35,12 @@ Soporte: [@salazarparis en X](https://x.com/salazarparis).
 Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no la hemos comprobado: si la usas ahí, cuéntanos en [X](https://x.com/salazarparis). No funciona en Windows 7, 8 ni de 32 bits.
 
 ## Versiones
+
+### 1.0.0
+
+- **Tú decides qué ventana va delante:** cuando varias se enciman, la número 1 de tu lista queda delante de las demás. Cambia el orden con las flechas o arrastrando. "Usar lo que tengo abierto" también copia el orden.
+- **Encuentra rápido lo que elegiste:** al elegir una ventana en el dibujo, su renglón en la lista se marca en azul claro. El dibujo y la lista usan los mismos números.
+- **Monitoreo más compacto:** títulos más pequeños y menos espacio vacío.
 
 ### 0.5.2
 

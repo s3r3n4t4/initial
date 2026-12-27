@@ -1,7 +1,7 @@
 //! Initial Setup: los monitores a escala, con cada programa en su lugar.
 use super::pages::{dotted, rule, section};
 use super::parts::*;
-use super::rows::setting;
+use super::rows::{Turn, drop_line, order_tools, setting};
 use super::theme::*;
 use super::{App, band};
 use crate::engine::{Cmd, Origin, Snapshot, Switching};
@@ -51,6 +51,8 @@ pub struct Desk {
     /// Lo último que se eliminó, con su lugar en la lista y cómo nombrarlo.
     removed: Option<(String, Vec<(usize, StartApp)>)>,
     asked: bool,
+    /// Programa que se arrastra en la lista para cambiar quién va delante.
+    drag: Option<u32>,
     icons: HashMap<String, TextureHandle>,
 }
 
@@ -150,6 +152,11 @@ impl Desk {
         self.pending.as_ref().filter(|p| p.0 == a.id).map_or(&a.place, |p| &p.1)
     }
 
+    #[cfg(test)]
+    pub fn has_selection(&self) -> bool {
+        self.selected.is_some()
+    }
+
     /// Cambia el acomodo que se ve. Lo que estaba a medias era del otro.
     fn see(&mut self, id: u32) {
         self.view = Some(id);
@@ -234,6 +241,8 @@ impl App {
             if let Some((what, _)) = &self.desk.removed {
                 muted(ui, what.as_str());
                 back = secondary(ui, t!("Deshacer")).clicked();
+            } else if count > 1 {
+                muted(ui, t!("El 1 va delante de los demás. Arrastra o usa las flechas para cambiarlo."));
             }
             ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
                 if count == 0 {
@@ -310,9 +319,7 @@ impl App {
                 return;
             }
             rule(ui);
-            for a in apps {
-                self.app_row(ui, s, l, a);
-            }
+            self.app_rows(ui, s, l);
         });
         self.picker(ui, s, l);
         self.replace_dialog(ui, l);
@@ -441,6 +448,12 @@ impl App {
                 y += h;
             }
         }
+        // El mismo número que en la lista: el 1 va delante.
+        if l.apps.len() > 1 && r.width() > 40.0 && r.height() > 40.0
+            && let Some(i) = l.front_first().position(|o| o.id == a.id)
+        {
+            p.text(r.left_top() + vec2(10.0, 8.0), Align2::LEFT_TOP, (i + 1).to_string(), font(W::Semi, 12.0), if on { ACCENT } else { MUTED });
+        }
         if on && !locked {
             for at in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()] {
                 ui.painter().rect(Rect::from_center_size(at, Vec2::splat(HANDLE)), 3, BG, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
@@ -470,9 +483,32 @@ impl App {
         setup::monitor_of(&s.monitors, &to).map(|m| Place::new(m, to, self.desk.place(a).show))
     }
 
-    fn app_row(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, a: &StartApp) {
+    /// La lista, de adelante hacia atrás.
+    fn app_rows(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout) {
+        let ids: Vec<u32> = l.front_first().map(|a| a.id).collect();
+        let (mut heads, mut released) = (vec![], false);
+        for (i, a) in l.front_first().enumerate() {
+            let Some((head, drop)) = self.app_row(ui, s, l, a, i) else { continue };
+            heads.push(head);
+            released |= drop;
+        }
+        let dragged = self.desk.drag.filter(|id| ids.contains(id) && heads.len() == ids.len());
+        if let (Some(id), Some(p)) = (dragged, ui.ctx().pointer_latest_pos()) {
+            let at = drop_line(ui, &heads, p);
+            if released {
+                let behind = ids.get(at).copied();
+                self.edit_layout(l, move |l| l.put_before(id, behind));
+            }
+        }
+        if released {
+            self.desk.drag = None;
+        }
+    }
+
+    /// Un renglón: su cabecera y si se acaba de soltar tras arrastrarlo.
+    fn app_row(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, a: &StartApp, i: usize) -> Option<(Rect, bool)> {
         let place = self.desk.place(a).clone();
-        let Some(m) = place.monitor(&s.monitors) else { return };
+        let m = place.monitor(&s.monitors)?;
         let real = place.real(m, a.is_fixed());
         let open = self.desk.selected == Some(a.id);
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
@@ -486,11 +522,27 @@ impl App {
             None => (t!("Listo"), MUTED),
         };
         r.widget_info(|| WidgetInfo::selected(Role::Button, true, open, &title));
+        let moving = self.desk.drag == Some(a.id);
+        if moving || open {
+            // Solo el renglón, no sus ajustes: así se encuentra al elegir su ventana en el dibujo.
+            ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), 8, if moving { SURFACE } else { PICKED });
+        }
+        let total = l.apps.len();
+        let (by, g) = order_tools(ui, rect, Turn { id: Id::unique(("orden", l.id, a.id)), i, total, name: &title, moving, ink: INK });
+        if by != 0 {
+            // Al bajar queda delante del que sigue del siguiente; si no hay, detrás de todos.
+            let at = if by < 0 { i - 1 } else { i + 2 };
+            let (id, behind) = (a.id, l.front_first().nth(at).map(|a| a.id));
+            self.edit_layout(l, move |l| l.put_before(id, behind));
+        }
+        if g.drag_started() {
+            self.desk.drag = Some(a.id);
+        }
         let c = rect.center().y;
-        self.desk.paint_icon(ui, s, &a.target, &a.name, Rect::from_center_size(pos2(rect.left() + 15.0, c), Vec2::splat(26.0)));
+        self.desk.paint_icon(ui, s, &a.target, &a.name, Rect::from_center_size(pos2(rect.left() + 79.0, c), Vec2::splat(26.0)));
         let p = ui.painter();
-        let (x, right) = (rect.left() + 42.0, rect.right() - STATE_W - TOOL.x);
-        let mid = (rect.left() + NAME_X + right) / 2.0;
+        let (x, right) = (rect.left() + NAME_X, rect.right() - STATE_W - TOOL.x);
+        let mid = (x + right) / 2.0;
         row_name(p, x, c, &name, account.as_deref(), INK, mid - x - 14.0);
         let sub = if missing { t!("{0}, su monitor no está conectado", m.name) } else { format!("{}, {}", m.name, size_label(a, &real)) };
         let t = line(p, &sub, font(W::Regular, 14.0), MUTED, 0.0, right - mid - 14.0);
@@ -510,7 +562,7 @@ impl App {
         }
         if open {
             ui.push_id(("programa", a.id), |ui| {
-                Frame::new().inner_margin(Margin { left: 42, right: 0, top: 12, bottom: 18 }).show(ui, |ui| {
+                Frame::new().inner_margin(Margin { left: NAME_X as i8, right: 0, top: 12, bottom: 18 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     ui.spacing_mut().interact_size.y = 28.0;
                     self.app_details(ui, s, l, a, m, real);
@@ -518,6 +570,7 @@ impl App {
             });
         }
         ui.painter().hline(rect.x_range(), ui.min_rect().bottom(), Stroke::new(1.0, LINE));
+        Some((rect, g.drag_stopped()))
     }
 
     fn app_details(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, a: &StartApp, m: &Monitor, real: Area) {

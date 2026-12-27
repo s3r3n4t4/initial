@@ -31,7 +31,7 @@ La app no revisa sola si hay una versión nueva, porque no se conecta a internet
 ## Acomodar tus programas
 
 1. En Setup inicial, elige "Usar lo que tengo abierto" o "Agregar programa".
-2. Arrastra cada ventana a su lugar y ajusta su tamaño desde las orillas. Con el teclado: flechas para moverla y Supr para quitarla.
+2. Arrastra cada ventana a su lugar y ajusta su tamaño desde las orillas. Con el teclado: flechas para moverla y Supr para quitarla. Si se enciman, la número 1 de la lista va delante: cambia el orden con las flechas de cada fila o arrastrándola.
 3. El botón de controles de cada fila abre sus ajustes. En navegadores con varias cuentas, como Chrome, ahí eliges con cuál abre cada ventana. El bote de basura la elimina del setup, sin desinstalar el programa.
 4. "Probar ahora" lo aplica sin reiniciar.
 5. En Configuración, enciende "Activar setup inicial". También activa "Iniciar con Windows", que hace falta para esto.

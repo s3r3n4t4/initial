@@ -7,6 +7,8 @@ pub const BODY: Color32 = Color32::from_rgb(0x2b, 0x30, 0x3b);
 pub const MUTED: Color32 = Color32::from_rgb(0x59, 0x60, 0x70);
 pub const LINE: Color32 = Color32::from_rgb(0xe3, 0xe5, 0xea);
 pub const SURFACE: Color32 = Color32::from_rgb(0xf3, 0xf4, 0xf6);
+/// Fondo del renglón elegido: el azul de la marca, muy claro.
+pub const PICKED: Color32 = Color32::from_rgb(0xe9, 0xee, 0xff);
 pub const ACCENT: Color32 = Color32::from_rgb(0x24, 0x48, 0xff);
 pub const DANGER: Color32 = Color32::from_rgb(0xd9, 0x2d, 0x20);
 pub const DANGER_OVER: Color32 = Color32::from_rgb(0xb4, 0x23, 0x18);

@@ -87,6 +87,15 @@ fn within(limit: Duration, act: impl FnOnce() -> bool + Send + 'static) -> Place
     }
 }
 
+/// Pone delante la que va delante. Los programas van de atrás hacia adelante.
+fn stack(slots: &[Slot]) {
+    let order: Vec<isize> = slots.iter().rev().filter(|s| s.app.place.show != Show::Min).filter_map(|s| s.hwnd).collect();
+    within(ANSWER, move || {
+        desktop::stack(&order);
+        true
+    });
+}
+
 /// Reparte las ventanas libres entre los programas que esperan una. Con varias del mismo
 /// programa, cada lugar toma la más cercana. Devuelve pares (lugar, ventana).
 pub fn assign(waiting: &[(usize, &StartApp, Area)], free: &[Win]) -> Vec<(usize, usize)> {
@@ -212,6 +221,7 @@ pub fn run(apps: Vec<StartApp>, boot: bool, mut report: impl FnMut(u32, RunState
     let key = |a: &StartApp| { let (id, account) = a.key(); (id.to_string(), account.to_string()) };
     let mut launches: Option<HashMap<(String, String), Launches>> = None;
     let limit = if boot { LIMIT_BOOT } else { LIMIT };
+    let mut restack: Option<Instant> = None;
     while slots.iter().any(|s| matches!(s.state, RunState::Waiting | RunState::Opening)) && start.elapsed() < limit {
         let monitors = desktop::monitors();
         let target = |a: &StartApp| a.place.monitor(&monitors).map(|m| a.place.real(m, a.is_fixed()));
@@ -219,7 +229,12 @@ pub fn run(apps: Vec<StartApp>, boot: bool, mut report: impl FnMut(u32, RunState
         let free: Vec<Win> = desktop::windows().into_iter().filter(|w| !taken.contains(&w.hwnd)).collect();
         let waiting: Vec<(usize, &StartApp, Area)> =
             slots.iter().enumerate().filter(|(_, s)| s.hwnd.is_none() && matches!(s.state, RunState::Waiting | RunState::Opening)).filter_map(|(i, s)| Some((i, &s.app, target(&s.app)?))).collect();
-        for (i, w) in assign(&waiting, &free) {
+        let found = assign(&waiting, &free);
+        let arrived = !found.is_empty();
+        if arrived {
+            restack = Some(Instant::now() + SETTLED);
+        }
+        for (i, w) in found {
             let (s, w) = (&mut slots[i], &free[w]);
             let Some(to) = target(&s.app) else { continue };
             (s.hwnd, s.placed, s.checks, s.steady) = (Some(w.hwnd), Instant::now(), 0, 0);
@@ -231,6 +246,12 @@ pub fn run(apps: Vec<StartApp>, boot: bool, mut report: impl FnMut(u32, RunState
                 s.state = bad;
                 report(s.app.id, s.state, None);
             }
+        }
+        // Al aparecer, y otra vez cuando ya terminó de abrir: algunos programas vuelven a ponerse delante.
+        // No más tarde: si uno nunca abre, no se le tapa a nadie la ventana en la que ya trabaja.
+        let settled = restack.take_if(|t| Instant::now() >= *t).is_some();
+        if arrived || settled {
+            stack(&slots);
         }
         let launches = launches.get_or_insert_with(|| {
             let mut m: HashMap<(String, String), Launches> = HashMap::new();
@@ -278,6 +299,9 @@ pub fn run(apps: Vec<StartApp>, boot: bool, mut report: impl FnMut(u32, RunState
             }
         }
         std::thread::sleep(STEP);
+    }
+    if restack.is_some() {
+        stack(&slots);
     }
     for s in slots.iter().filter(|s| matches!(s.state, RunState::Waiting | RunState::Opening)) {
         report(s.app.id, RunState::NoWindow, None);

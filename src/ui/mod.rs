@@ -841,6 +841,82 @@ mod tests {
         assert_eq!(p.show, Show::Min);
     }
 
+    /// Tres programas encimados. Lleva el mouse de un punto a otro de la lista, medidos desde su primer renglón,
+    /// y devuelve el orden de adelante hacia atrás y qué se dibujó.
+    fn setup_rows(selected: bool, from: Vec2, to: Vec2) -> (Vec<u32>, Vec<epaint::ClippedShape>, Pos2) {
+        use crate::setup::{Area, Monitor, Place, Show, StartApp, Target};
+        let m = Monitor { key: "m".into(), name: "M".into(), primary: true, area: Area::new(0, 0, 2000, 1000), work: Area::new(0, 0, 2000, 1000) };
+        let (mut app, rx, mut config) = app(&[]);
+        for (id, name) in [(1, "Atrás"), (2, "Medio"), (3, "Delante")] {
+            let place = Place::new(&m, Area::new(400, 300, 600, 400), Show::Normal);
+            config.setup.active.apps.push(StartApp { id, name: name.into(), target: Target::Exe(name.into()), exe: String::new(), fixed: Some(false), account: None, place });
+        }
+        config.setup.on = true;
+        let s = Snapshot { config: config.clone(), monitors: vec![m], ready: true, autostart: true, ..Default::default() };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        app.page = Page::Desk;
+        let mut run = |t: f64, events: Vec<egui::Event>| {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(932.0, 1400.0))), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        run(0.0, vec![]);
+        // El nombre sale en el dibujo y en la lista: vale el de más abajo.
+        fn find(s: &Shape, text: &str, out: &mut Vec<Pos2>) {
+            match s {
+                Shape::Vec(v) => v.iter().for_each(|s| find(s, text, out)),
+                Shape::Text(t) if t.galley.text() == text => out.push(t.pos + vec2(0.0, t.galley.size().y / 2.0)),
+                _ => {}
+            }
+        }
+        let mut found = vec![];
+        run(0.1, vec![]).iter().for_each(|c| find(&c.shape, "Delante", &mut found));
+        let first = found.into_iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap() - vec2(NAME_X, 0.0);
+        let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::default() };
+        let (from, to) = (first + from, first + to);
+        let mut last = vec![];
+        for (i, e) in [vec![egui::Event::PointerMoved(from)], vec![press(from, true)], vec![egui::Event::PointerMoved(from.lerp(to, 0.5))], vec![egui::Event::PointerMoved(to)], vec![press(to, false)], vec![], vec![]].into_iter().enumerate() {
+            last = run(0.2 + i as f64 * 0.1, e);
+        }
+        while let Ok(c) = rx.try_recv() {
+            if let Cmd::Edit(f) = c {
+                f(&mut config)
+            }
+        }
+        assert_eq!(app.desk.has_selection(), selected);
+        (config.setup.active.front_first().map(|a| a.id).collect(), last, first)
+    }
+
+    #[test]
+    fn the_setup_list_decides_who_is_in_front() {
+        let order = |selected, from, to| setup_rows(selected, from, to).0;
+        // La flecha de bajar del primero, la de subir del último y las que no tienen a dónde ir.
+        let arrow = |row: f32, down: bool| vec2(48.0, ROW * row + if down { 11.0 } else { -11.0 });
+        assert_eq!(order(false, arrow(0.0, true), arrow(0.0, true)), [2, 3, 1]);
+        assert_eq!(order(false, arrow(1.0, true), arrow(1.0, true)), [3, 1, 2]);
+        assert_eq!(order(false, arrow(2.0, false), arrow(2.0, false)), [3, 1, 2]);
+        assert_eq!(order(false, arrow(0.0, false), arrow(0.0, false)), [3, 2, 1]);
+        // Arrastrando: el de atrás hasta arriba, y el de adelante hasta abajo.
+        assert_eq!(order(false, vec2(8.0, ROW * 2.0), vec2(8.0, -10.0)), [1, 3, 2]);
+        assert_eq!(order(false, vec2(8.0, 0.0), vec2(8.0, ROW * 2.0 + 15.0)), [2, 1, 3]);
+    }
+
+    #[test]
+    fn only_the_chosen_row_is_highlighted() {
+        let at = vec2(300.0, 0.0);
+        let (order, shapes, first) = setup_rows(true, at, at);
+        assert_eq!(order, [3, 2, 1]);
+        let picked = |y: f32| color_at(&shapes, first + vec2(300.0, y)) == Some(theme::PICKED);
+        assert!(picked(0.0) && picked(ROW / 2.0 - 2.0));
+        // Ni sus ajustes ni los demás renglones.
+        assert!(!picked(ROW) && !picked(ROW * 2.0) && !picked(ROW * 4.0));
+        let away = vec2(300.0, ROW * 8.0);
+        let (_, shapes, first) = setup_rows(false, away, away);
+        assert_ne!(color_at(&shapes, first + at), Some(theme::PICKED));
+    }
+
     /// Color que se ve en un punto: el último rectángulo opaco dibujado ahí.
     fn color_at(shapes: &[epaint::ClippedShape], at: Pos2) -> Option<Color32> {
         fn find(s: &Shape, at: Pos2, out: &mut Option<Color32>) {

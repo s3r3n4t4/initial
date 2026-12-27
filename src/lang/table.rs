@@ -732,6 +732,14 @@ pub static TABLE: &[super::Row] = &[
         "Emplacement",
     ],
     [
+        "El 1 va delante de los demás. Arrastra o usa las flechas para cambiarlo.",
+        "Number 1 goes in front of the rest. Drag or use the arrows to change it.",
+        "O 1 fica na frente dos demais. Arraste ou use as setas para mudar.",
+        "1 号窗口在最前面。拖动或使用箭头更改顺序。",
+        "Nummer 1 liegt vor den anderen. Zum Ändern ziehen oder die Pfeile benutzen.",
+        "Le numéro 1 passe devant les autres. Faites glisser ou utilisez les flèches pour changer l’ordre.",
+    ],
+    [
         "El archivo estaba dañado o es de una versión más nueva, así que la app empezó de cero. Una copia quedó en su carpeta, con la terminación .bak.",
         "The file was damaged or comes from a newer version, so the app started from scratch. A copy was kept in its folder, ending in .bak.",
         "O arquivo estava danificado ou é de uma versão mais nova, então o app começou do zero. Uma cópia ficou na pasta dele, com o final .bak.",
