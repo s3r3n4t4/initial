@@ -200,7 +200,7 @@ impl App {
             _ if !s.config.auto => (t!("Accesorios aún no está activo"), t!("Initial no aplica tu prioridad, tu volumen ni tus perfiles. Ve a Configuración y actívalo.")),
             _ => return,
         };
-        if notice(ui, SURFACE, [INK, MUTED], title, help, |ui| primary(ui, t!("Ir a Configuración")).clicked()) {
+        if notice(ui, SURFACE, [INK, MUTED], title, help, |ui| accent(ui, t!("Ir a Configuración")).clicked()) {
             self.go(Page::Settings);
         }
     }
@@ -772,12 +772,12 @@ mod tests {
     }
 
     /// Arrastra un programa en el dibujo de los monitores. Devuelve su lugar guardado.
-    fn drag_app(fixed: bool, grab: (f32, f32), by: Vec2) -> crate::setup::Place {
-        use crate::setup::{Area, Monitor, Place, Show, StartApp, Target};
+    fn drag_app(fixed: bool, show: crate::setup::Show, grab: (f32, f32), by: Vec2) -> crate::setup::Place {
+        use crate::setup::{Area, Monitor, Place, StartApp, Target};
         let m = Monitor { key: "m".into(), name: "M".into(), primary: true, area: Area::new(0, 0, 2000, 1000), work: Area::new(0, 0, 2000, 1000) };
         let at = Area::new(400, 300, 600, 400);
         let (mut app, rx, mut config) = app(&[]);
-        config.setup.active.apps.push(StartApp { id: 1, name: "Uno".into(), target: Target::Exe("uno".into()), exe: String::new(), fixed: Some(fixed), account: None, place: Place::new(&m, at, Show::Normal) });
+        config.setup.active.apps.push(StartApp { id: 1, name: "Uno".into(), target: Target::Exe("uno".into()), exe: String::new(), fixed: Some(fixed), account: None, place: Place::new(&m, at, show) });
         let s = Snapshot { config: config.clone(), monitors: vec![m], ready: true, ..Default::default() };
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -789,11 +789,11 @@ mod tests {
             out.shapes
         };
         run(0.0, vec![]);
-        // La ventana dibujada es el único recuadro blanco con esa proporción.
+        // La ventana dibujada es el único recuadro con esa proporción: blanco, o gris si abre minimizada.
         fn find(s: &Shape, out: &mut Vec<Rect>) {
             match s {
                 Shape::Vec(v) => v.iter().for_each(|s| find(s, out)),
-                Shape::Rect(r) if r.fill == BG && (r.rect.aspect_ratio() - 1.5).abs() < 0.01 && r.rect.width() > 100.0 => out.push(r.rect),
+                Shape::Rect(r) if [BG, SURFACE].contains(&r.fill) && (r.rect.aspect_ratio() - 1.5).abs() < 0.01 && r.rect.width() > 100.0 => out.push(r.rect),
                 _ => {}
             }
         }
@@ -827,14 +827,18 @@ mod tests {
 
     #[test]
     fn programs_move_and_resize_on_the_canvas() {
-        use crate::setup::Area;
+        use crate::setup::{Area, Show};
         let near = |a: Area, b: Area| assert!(a.off(&b) <= 6, "{a:?} {b:?}");
-        near(drag_app(false, (0.5, 0.5), vec2(100.0, -120.0)).at, Area::new(500, 180, 600, 400));
-        near(drag_app(false, (0.995, 0.5), vec2(200.0, 50.0)).at, Area::new(400, 300, 800, 400));
+        near(drag_app(false, Show::Normal, (0.5, 0.5), vec2(100.0, -120.0)).at, Area::new(500, 180, 600, 400));
+        near(drag_app(false, Show::Normal, (0.995, 0.5), vec2(200.0, 50.0)).at, Area::new(400, 300, 800, 400));
         // A la esquina: se pega a los bordes exactos.
-        assert_eq!(drag_app(false, (0.5, 0.5), vec2(-390.0, -290.0)).at, Area::new(0, 0, 600, 400));
+        assert_eq!(drag_app(false, Show::Normal, (0.5, 0.5), vec2(-390.0, -290.0)).at, Area::new(0, 0, 600, 400));
         // De tamaño fijo: la orilla también la mueve, sin deformarla.
-        near(drag_app(true, (0.995, 0.5), vec2(130.0, 0.0)).at, Area::new(530, 300, 600, 400));
+        near(drag_app(true, Show::Normal, (0.995, 0.5), vec2(130.0, 0.0)).at, Area::new(530, 300, 600, 400));
+        // La que abre minimizada también cambia de tamaño, y sigue minimizada.
+        let p = drag_app(false, Show::Min, (0.995, 0.5), vec2(200.0, 50.0));
+        near(p.at, Area::new(400, 300, 800, 400));
+        assert_eq!(p.show, Show::Min);
     }
 
     /// Color que se ve en un punto: el último rectángulo opaco dibujado ahí.

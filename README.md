@@ -26,6 +26,12 @@ Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no 
 
 ## Versiones
 
+### 0.5.2
+
+- **Cambia el tamaño de cualquier ventana:** también el de las que abren minimizadas. Es el tamaño que tendrán al restaurarlas.
+- **Lo que agregas queda a la vista:** si agregas un programa que está minimizado, se guarda como "Normal". Si quieres que abra minimizado, lo eliges en "Al abrir".
+- **Un aviso que se ve más:** su botón "Ir a Configuración" ahora es azul.
+
 ### 0.5.1
 
 - **Avisos más claros:** si Setup inicial o Accesorios aún no están activos, un aviso arriba de sus secciones lo dice y te lleva a Configuración para activarlos.

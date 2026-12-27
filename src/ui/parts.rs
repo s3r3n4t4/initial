@@ -61,6 +61,11 @@ pub fn primary(ui: &mut Ui, label: &str) -> Response {
     button_like(ui, label, INK, BODY, BG, INK)
 }
 
+/// El azul de la marca, para lo que falta activar: resalta sobre el aviso gris.
+pub fn accent(ui: &mut Ui, label: &str) -> Response {
+    button_like(ui, label, ACCENT, Color32::from_rgb(0x1a, 0x38, 0xd6), BG, ACCENT)
+}
+
 pub fn secondary(ui: &mut Ui, label: &str) -> Response {
     button_like(ui, label, BG, SURFACE, INK, LINE)
 }

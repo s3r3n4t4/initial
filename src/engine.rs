@@ -934,7 +934,7 @@ impl Engine {
         let all = self.snap.installed.clone().unwrap_or_default();
         let used = had.iter().filter(|a| a.target == target).count();
         let open: Vec<_> = desktop::windows().into_iter().filter(|w| setup::owner(&all, w).is_some_and(|o| o.target == target)).collect();
-        let mut app = match setup::capture(open.get(used).map_or(&[], std::slice::from_ref), &all, &self.snap.monitors).pop() {
+        let mut app = match open.get(used).and_then(|w| setup::added(w, &all, &self.snap.monitors)) {
             Some(a) => a,
             None => {
                 let Some(m) = self.snap.monitors.iter().find(|m| m.primary).or(self.snap.monitors.first()) else { return };

@@ -367,7 +367,8 @@ impl App {
         let r = k.rect(&shown);
         let id = Id::unique(("ventana", l.id, a.id));
         let on = self.desk.selected == Some(a.id);
-        let locked = a.is_fixed() || place.show != Show::Normal;
+        // Minimizada también se ajusta: es el tamaño que tendrá al restaurarla.
+        let locked = a.is_fixed() || place.show == Show::Max;
         // Los cuadrados salen de la ventana: también se toman por fuera.
         let e = ui.interact(if on && !locked { r.expand(HANDLE / 2.0) } else { r }, id, Sense::click_and_drag());
         e.widget_info(|| WidgetInfo::selected(Role::Button, true, on, t!("{0} en {1}, {2}", a.name, m.name, size_label(a, &real))));

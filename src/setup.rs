@@ -424,6 +424,16 @@ pub fn capture(wins: &[Win], installed: &[Installed], monitors: &[Monitor]) -> V
     out
 }
 
+/// Un programa agregado con su ventana abierta: toma su lugar. Si estaba minimizada, se agrega normal:
+/// quien lo agrega quiere verlo, y minimizarlo al abrir se elige después.
+pub fn added(win: &Win, installed: &[Installed], monitors: &[Monitor]) -> Option<StartApp> {
+    let mut a = capture(std::slice::from_ref(win), installed, monitors).pop()?;
+    if a.place.show == Show::Min {
+        a.place.show = Show::Normal;
+    }
+    Some(a)
+}
+
 /// Lugar para un programa recién agregado: al centro y sin tapar por completo al anterior.
 pub fn default_place(m: &Monitor, nth: usize) -> Place {
     let (w, h) = ((m.work.w * 3 / 5).min(1400), (m.work.h * 3 / 5).min(1000));
@@ -582,6 +592,15 @@ mod tests {
         assert_eq!(score(&app("x"), r"C:\Program Files\a.exe", &win(r"C:\Program Files\Otro\b.exe", "")), 0);
         assert_eq!(score(&app("x"), "", &win("", "")), 0);
         assert_eq!(score(&Target::Exe(chrome.into()), "", &win(chrome, "")), 3);
+    }
+
+    #[test]
+    fn a_program_added_while_minimized_opens_normal() {
+        let with = |show| Win { show, ..win(r"D:\portable\Notas.exe", "") };
+        let show = |s| added(&with(s), &[], &[wide()]).unwrap().place.show;
+        assert_eq!([show(Show::Min), show(Show::Max), show(Show::Normal)], [Show::Normal, Show::Max, Show::Normal]);
+        // Al copiar todo lo abierto, cada ventana queda como está.
+        assert_eq!(capture(&[with(Show::Min)], &[], &[wide()])[0].place.show, Show::Min);
     }
 
     #[test]
