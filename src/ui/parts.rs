@@ -67,7 +67,7 @@ pub fn secondary(ui: &mut Ui, label: &str) -> Response {
 
 /// Ocupa el lugar de "Guardar" un momento, para confirmar que sí se guardó.
 pub fn saved_mark(ui: &mut Ui) {
-    button_like(ui, "Guardado", BG, BG, ACCENT, ACCENT).on_hover_cursor(CursorIcon::Default);
+    button_like(ui, t!("Guardado"), BG, BG, ACCENT, ACCENT).on_hover_cursor(CursorIcon::Default);
 }
 
 /// Para eliminar o desinstalar: rojo con letras blancas, un poco más oscuro al pasar el mouse.
@@ -196,7 +196,7 @@ pub fn setting_row(ui: &mut Ui, title: &str, help: &str, side: f32, sense: Sense
 /// La "i" que explica un ajuste. Se queda abierta mientras el mouse está encima, aunque se le dé clic.
 pub fn info(ui: &Ui, at: Pos2, name: &str, help: &str) {
     let r = ui.interact(Rect::from_center_size(at, vec2(22.0, 28.0)), ui.scope_id().with(("info", name)), Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Qué es {name}. {help}")));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("Qué es {0}. {1}", name, help)));
     let on = r.hovered() || r.has_focus();
     let ink = if on { ACCENT } else { MUTED };
     let p = ui.painter();
@@ -374,14 +374,67 @@ pub fn sliders(p: &Painter, rect: Rect, open: bool, hover: bool) {
     }
 }
 
-/// Bote de basura. Va encima de una fila que también recibe clics.
-pub fn trash(ui: &Ui, rect: Rect, id: Id, name: &str, tip: &str) -> bool {
+/// Botón pequeño dentro de una tarjeta, con su orilla derecha en `right`. `off`: por qué no se puede usar.
+pub fn mini(ui: &Ui, right: Pos2, id: Id, label: &str, off: Option<&str>) -> bool {
+    let ink = if off.is_some() { MUTED } else { INK };
+    let g = ui.painter().layout_no_wrap(label.into(), font(W::Medium, 14.0), ink);
+    let size = vec2(g.size().x + 24.0, 28.0);
+    let rect = Rect::from_min_size(right - vec2(size.x, size.y / 2.0), size);
+    let r = ui.interact(rect, id, Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), label));
+    let hot = off.is_none() && r.hovered();
+    ui.painter().rect(rect, 8, if hot || off.is_some() { SURFACE } else { BG }, Stroke::new(1.0, if hot { INK } else { LINE }), StrokeKind::Inside);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
+    focus_ring(ui, &r, rect, 8);
+    match off {
+        Some(why) => {
+            r.on_hover_text(why);
+            false
+        }
+        None => r.on_hover_cursor(CursorIcon::PointingHand).clicked(),
+    }
+}
+
+/// Una opción de una lista donde solo se elige una.
+pub fn choice(ui: &mut Ui, label: &str, on: bool, usable: bool) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    r.widget_info(|| WidgetInfo::selected(Role::RadioButton, usable, on, label));
+    let p = ui.painter();
+    p.rect(rect, 8, if r.hovered() && usable { SURFACE } else { BG }, Stroke::new(if on { 2.0 } else { 1.0 }, if on { ACCENT } else { LINE }), StrokeKind::Inside);
+    let c = pos2(rect.left() + 20.0, rect.center().y);
+    p.circle_stroke(c, 7.0, Stroke::new(1.5, if on { ACCENT } else { MUTED }));
+    if on {
+        p.circle_filled(c, 3.8, ACCENT);
+    }
+    let g = line(p, label, font(W::Medium, 15.0), if usable { INK } else { MUTED }, 0.0, rect.width() - 50.0);
+    put(p, pos2(rect.left() + 38.0, c.y - g.size().y / 2.0), g);
+    focus_ring(ui, &r, rect, 8);
+    usable && r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// Lápiz para cambiar un nombre. Va encima de una tarjeta que también recibe clics.
+pub fn pencil(ui: &Ui, rect: Rect, id: Id, name: &str, tip: &str) -> bool {
     let r = ui.interact(rect, id, Sense::click());
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let hot = r.hovered() || r.has_focus();
     let p = ui.painter();
+    p.rect(rect, 8, if hot { SURFACE } else { BG }, Stroke::new(1.0, if hot { INK } else { LINE }), StrokeKind::Inside);
+    let s = Stroke::new(1.4, INK);
+    let at = |x: f32, y: f32| rect.center() + vec2(x, y);
+    p.add(Shape::closed_line(vec![at(-6.0, 6.0), at(-5.2, 2.4), at(3.4, -6.2), at(6.2, -3.4), at(-2.4, 5.2)], s));
+    p.line_segment([at(1.0, -3.8), at(3.8, -1.0)], s);
+    focus_ring(ui, &r, rect, 8);
+    r.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// Bote de basura. Va encima de una fila que también recibe clics. Apagado, `tip` dice por qué.
+pub fn trash(ui: &Ui, rect: Rect, id: Id, on: bool, name: &str, tip: &str) -> bool {
+    let r = ui.interact(rect, id, Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, on, name));
+    let hot = on && (r.hovered() || r.has_focus());
+    let p = ui.painter();
     p.rect(rect, 8, if hot { SURFACE } else { BG }, Stroke::new(1.0, if hot { DANGER } else { LINE }), StrokeKind::Inside);
-    let s = Stroke::new(1.4, if hot { DANGER } else { INK });
+    let s = Stroke::new(1.4, if hot { DANGER } else if on { INK } else { Color32::from_rgb(0xc4, 0xc8, 0xd2) });
     let at = |x: f32, y: f32| rect.center() + vec2(x, y);
     p.line_segment([at(-6.5, -4.5), at(6.5, -4.5)], s);
     p.add(Shape::line(vec![at(-2.5, -4.5), at(-2.5, -7.0), at(2.5, -7.0), at(2.5, -4.5)], s));
@@ -389,5 +442,6 @@ pub fn trash(ui: &Ui, rect: Rect, id: Id, name: &str, tip: &str) -> bool {
     p.line_segment([at(-1.6, -1.5), at(-1.6, 4.0)], s);
     p.line_segment([at(1.6, -1.5), at(1.6, 4.0)], s);
     focus_ring(ui, &r, rect, 8);
-    r.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked()
+    let r = r.on_hover_text(tip);
+    on && r.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }

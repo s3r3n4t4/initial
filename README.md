@@ -26,6 +26,14 @@ Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no 
 
 ## Versiones
 
+### 0.4.0
+
+- **Hasta 3 acomodos:** cada uno con su nombre, sus programas y sus lugares. Solo uno está activo, y es el que abre al iniciar la PC.
+- **Cambia de acomodo cuando quieras:** Initial te pregunta si cierra lo que tienes abierto o lo deja, y después abre lo nuevo. Los programas que están en los dos acomodos solo se mueven.
+- **Tu trabajo está a salvo:** nunca cierra un programa a la fuerza. Si uno te pide guardar, espera tu respuesta.
+- **Tres formas de crear uno:** vacío, como copia de otro o con lo que tienes abierto.
+- **En 6 idiomas:** español, inglés, portugués, chino, alemán y francés, en Ajustes. Si algo no suena bien en tu idioma, cuéntanos en [X](https://x.com/salazarparis).
+
 ### 0.3.3
 
 - **Setup sin scroll de más:** el dibujo de tus monitores ahora ocupa solo el espacio que necesita.

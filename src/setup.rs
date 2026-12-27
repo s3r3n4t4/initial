@@ -155,15 +155,101 @@ impl StartApp {
     }
 }
 
+/// Cuántos acomodos se pueden guardar.
+pub const LAYOUTS: usize = 3;
+/// Letras que caben en el nombre de un acomodo.
+pub const LAYOUT_NAME: usize = 24;
+
+/// Un acomodo: sus programas, cada uno con su lugar.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub id: u32,
+    /// Vacío en el que viene de una versión con un solo acomodo.
+    pub name: String,
+    pub apps: Vec<StartApp>,
+}
+
+/// Todos los acomodos. El activo va aparte, así que nunca puede haber dos.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Setup {
     /// Abrir y acomodar al iniciar sesión.
     pub on: bool,
-    pub apps: Vec<StartApp>,
+    /// En el archivo queda al mismo nivel, como lo guardaban las versiones con un solo acomodo.
+    #[serde(flatten)]
+    pub active: Layout,
+    pub others: Vec<Layout>,
 }
 
 impl Setup {
+    /// Por número, sin importar cuál está activo.
+    pub fn layouts(&self) -> Vec<&Layout> {
+        let mut all: Vec<&Layout> = std::iter::once(&self.active).chain(&self.others).collect();
+        all.sort_by_key(|l| l.id);
+        all
+    }
+    pub fn layouts_mut(&mut self) -> impl Iterator<Item = &mut Layout> {
+        std::iter::once(&mut self.active).chain(&mut self.others)
+    }
+    pub fn layout(&self, id: u32) -> Option<&Layout> {
+        self.layouts().into_iter().find(|l| l.id == id)
+    }
+    pub fn layout_mut(&mut self, id: u32) -> Option<&mut Layout> {
+        self.layouts_mut().find(|l| l.id == id)
+    }
+    pub fn full(&self) -> bool {
+        self.others.len() + 1 >= LAYOUTS
+    }
+    /// El primer número libre.
+    pub fn next_layout(&self) -> u32 {
+        (0..).find(|id| self.layout(*id).is_none()).unwrap_or(0)
+    }
+    /// Sin nombre propio, lleva su número, que no cambia aunque se eliminen otros.
+    pub fn name(&self, l: &Layout) -> String {
+        if !l.name.is_empty() {
+            return l.name.clone();
+        }
+        t!("Acomodo {0}", l.id + 1)
+    }
+    /// Agrega uno sin activarlo. `false` si ya no caben.
+    pub fn add(&mut self, name: &str, apps: Vec<StartApp>) -> bool {
+        if self.full() {
+            return false;
+        }
+        let id = self.next_layout();
+        self.others.push(Layout { id, name: name.trim().chars().take(LAYOUT_NAME).collect(), apps });
+        true
+    }
+    /// Lo activa. El que estaba activo se queda guardado.
+    pub fn activate(&mut self, id: u32) -> bool {
+        let Some(l) = self.others.iter_mut().find(|l| l.id == id) else { return false };
+        std::mem::swap(l, &mut self.active);
+        true
+    }
+    /// Quita uno que no esté activo.
+    pub fn remove(&mut self, id: u32) {
+        self.others.retain(|l| l.id != id);
+    }
+    /// Corrige lo que solo puede venir de un archivo escrito por fuera.
+    pub fn tidy(&mut self) {
+        self.others.truncate(LAYOUTS - 1);
+        let mut ids: Vec<u32> = self.layouts().iter().map(|l| l.id).collect();
+        ids.dedup();
+        if ids.len() != self.others.len() + 1 || ids.last().is_some_and(|id| *id as usize >= LAYOUTS) {
+            let mut all: Vec<&mut Layout> = self.layouts_mut().collect();
+            all.sort_by_key(|l| l.id);
+            for (i, l) in all.into_iter().enumerate() {
+                l.id = i as u32;
+            }
+        }
+        for l in self.layouts_mut() {
+            l.name = l.name.trim().chars().take(LAYOUT_NAME).collect();
+        }
+    }
+}
+
+impl Layout {
     pub fn next_id(&self) -> u32 {
         self.apps.iter().map(|a| a.id).max().unwrap_or(0) + 1
     }
@@ -236,14 +322,33 @@ pub struct Win {
     pub resizable: bool,
 }
 
+impl Win {
+    /// Nombre de su archivo, sin la extensión.
+    pub fn file(&self) -> &str {
+        self.exe.rsplit('\\').next().unwrap_or(&self.exe).trim_end_matches(".exe")
+    }
+}
+
+/// Nombres sin repetir, en orden, con cuántas veces sale cada uno: "Chrome (3)".
+pub fn counted(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<(String, usize)> = vec![];
+    for n in names {
+        match out.iter_mut().find(|o| o.0 == n) {
+            Some(o) => o.1 += 1,
+            None => out.push((n, 1)),
+        }
+    }
+    out.into_iter().map(|(n, c)| if c > 1 { format!("{n} ({c})") } else { n }).collect()
+}
+
 /// Aviso al empezar a abrir los programas.
 pub fn opening(programs: usize) -> String {
-    if programs == 1 { "Abriendo tu programa".into() } else { format!("Abriendo tus {programs} programas") }
+    if programs == 1 { t!("Abriendo tu programa").into() } else { t!("Abriendo tus {0} programas", programs) }
 }
 
 /// Aviso cuando todos quedaron en su lugar.
 pub fn ready(programs: usize) -> String {
-    if programs == 1 { "Listo: tu programa está en su lugar".into() } else { format!("Listo: tus {programs} programas están en su lugar") }
+    if programs == 1 { t!("Listo: tu programa está en su lugar").into() } else { t!("Listo: tus {0} programas están en su lugar", programs) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -307,10 +412,7 @@ pub fn capture(wins: &[Win], installed: &[Installed], monitors: &[Monitor]) -> V
         let account = own.and_then(|i| i.profiles.iter().find(|p| browser::shows(&p.account.dir, &w.app_id))).map(|p| p.account.clone());
         let (name, target, exe) = match own {
             Some(i) => (i.name.clone(), i.target.clone(), i.exe.clone()),
-            None if !w.exe.is_empty() => {
-                let file = w.exe.rsplit('\\').next().unwrap_or(&w.exe);
-                (file.trim_end_matches(".exe").to_string(), Target::Exe(w.exe.clone()), w.exe.clone())
-            }
+            None if !w.exe.is_empty() => (w.file().to_string(), Target::Exe(w.exe.clone()), w.exe.clone()),
             None => continue,
         };
         out.push(StartApp { id: out.len() as u32 + 1, name, target, exe, fixed: Some(!w.resizable), account, place: Place::new(m, w.area.inside(&m.work), w.show) });
@@ -339,8 +441,8 @@ pub fn presets(work: &Area) -> Vec<(&'static str, Area)> {
         }
     };
     let wide = work.w >= work.h;
-    let thirds = if wide { ["Tercio izquierdo", "Tercio central", "Tercio derecho"] } else { ["Tercio de arriba", "Tercio de en medio", "Tercio de abajo"] };
-    let mut out = vec![("Mitad izquierda", part(0, 2, true)), ("Mitad derecha", part(1, 2, true)), ("Mitad de arriba", part(0, 2, false)), ("Mitad de abajo", part(1, 2, false))];
+    let thirds = if wide { [t!("Tercio izquierdo"), t!("Tercio central"), t!("Tercio derecho")] } else { [t!("Tercio de arriba"), t!("Tercio de en medio"), t!("Tercio de abajo")] };
+    let mut out = vec![(t!("Mitad izquierda"), part(0, 2, true)), (t!("Mitad derecha"), part(1, 2, true)), (t!("Mitad de arriba"), part(0, 2, false)), (t!("Mitad de abajo"), part(1, 2, false))];
     out.extend(thirds.iter().enumerate().map(|(i, n)| (*n, part(i as i32, 3, wide))));
     out
 }
@@ -490,7 +592,7 @@ mod tests {
         assert_eq!(got[0].place.monitor, "b");
         assert!(got[0].is_fixed() && !got[1].is_fixed());
         assert_eq!(got.iter().map(|a| a.id).collect::<Vec<_>>(), [1, 2, 3]);
-        let s = Setup { on: false, apps: got };
+        let s = Layout { apps: got, ..Default::default() };
         assert_eq!(s.apps.iter().map(|a| s.title(a)).collect::<Vec<_>>(), ["Notas", "Google Chrome (1)", "Google Chrome (2)"]);
     }
 
@@ -500,7 +602,7 @@ mod tests {
         let p = |dir: &str, name: &str| Profile { account: Account { dir: dir.into(), name: name.into() }, mail: String::new() };
         let inst = [Installed { name: "Google Chrome".into(), target: Target::App("Chrome".into()), exe: chrome.into(), icon: None, profiles: vec![p("Default", "Casa"), p("Profile 1", "Trabajo")] }];
         let wins = [win(chrome, "Chrome.UserData.Profile1"), win(chrome, "Chrome"), win(chrome, "Chrome.UserData.Profile1")];
-        let s = Setup { on: true, apps: capture(&wins, &inst, &[wide(), tall()]) };
+        let s = Layout { apps: capture(&wins, &inst, &[wide(), tall()]), ..Default::default() };
         assert_eq!(s.apps.iter().map(|a| s.title(a)).collect::<Vec<_>>(), ["Google Chrome, Trabajo (1)", "Google Chrome, Casa", "Google Chrome, Trabajo (2)"]);
         assert_eq!(s.lines(&s.apps[0]), ("Google Chrome".into(), Some("Trabajo (1)".into())));
         assert_eq!(s.lines(&StartApp { account: None, ..s.apps[1].clone() }).1, None);
@@ -515,8 +617,8 @@ mod tests {
     #[test]
     fn removed_programs_come_back_to_their_place() {
         let app = |id: u32| StartApp { id, name: id.to_string(), target: Target::Exe(id.to_string()), exe: String::new(), fixed: None, account: None, place: Place::default() };
-        let names = |s: &Setup| s.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
-        let mut s = Setup { on: true, apps: vec![app(1), app(2), app(3)] };
+        let names = |s: &Layout| s.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+        let mut s = Layout { apps: vec![app(1), app(2), app(3)], ..Default::default() };
         let gone = s.apps.remove(1);
         s.restore(vec![(1, gone)]);
         assert_eq!(names(&s), ["1", "2", "3"]);
@@ -529,6 +631,50 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), 4);
+    }
+
+    #[test]
+    fn there_is_always_one_active_layout_and_three_at_most() {
+        let names = |s: &Setup| s.layouts().iter().map(|l| s.name(l)).collect::<Vec<_>>();
+        let mut s = Setup::default();
+        assert_eq!((names(&s), s.active.id), (vec!["Acomodo 1".to_string()], 0));
+        assert!(s.add(" Trabajo ", vec![]) && s.add(&"x".repeat(60), vec![]) && !s.add("otro", vec![]));
+        assert_eq!(names(&s), ["Acomodo 1".to_string(), "Trabajo".into(), "x".repeat(LAYOUT_NAME)]);
+        assert!(s.activate(1) && !s.activate(1) && !s.activate(9));
+        // Activar otro no cambia el orden, y el anterior sigue guardado.
+        assert_eq!((s.active.name.as_str(), s.others.len(), names(&s)[1].as_str()), ("Trabajo", 2, "Trabajo"));
+        s.remove(1);
+        assert_eq!(s.layouts().len(), 3);
+        s.remove(0);
+        assert!(!s.full());
+        // El nuevo ocupa el lugar que quedó libre.
+        s.add("Nuevo", vec![]);
+        assert_eq!(names(&s), ["Nuevo".to_string(), "Trabajo".into(), "x".repeat(LAYOUT_NAME)]);
+    }
+
+    #[test]
+    fn an_unnamed_layout_keeps_its_number_when_another_is_removed() {
+        let mut s = Setup::default();
+        assert!(s.add("", vec![]) && s.add("", vec![]));
+        assert!(s.activate(2));
+        s.remove(0);
+        let names = |s: &Setup| s.layouts().iter().map(|l| s.name(l)).collect::<Vec<_>>();
+        assert_eq!(names(&s), ["Acomodo 2", "Acomodo 3"]);
+        assert_eq!(s.next_layout(), 0);
+        assert!(s.add("", vec![]));
+        assert_eq!(names(&s), ["Acomodo 1", "Acomodo 2", "Acomodo 3"]);
+    }
+
+    #[test]
+    fn a_file_from_a_single_layout_version_is_kept_and_a_strange_one_is_fixed() {
+        let app = r#"{"id":1,"name":"a","target":{"Exe":"a"},"place":{"monitor":"m","base":[1,1],"at":{"x":0,"y":-5,"w":1,"h":1}}}"#;
+        let old: Setup = serde_json::from_str(&format!(r#"{{"on":true,"apps":[{app}]}}"#)).unwrap();
+        assert!(old.on && old.others.is_empty() && old.active.apps.len() == 1 && old.active.apps[0].place.at.y == -5);
+        assert_eq!(serde_json::from_str::<Setup>(&serde_json::to_string(&old).unwrap()).unwrap(), old);
+        let l = |id| Layout { id, ..Default::default() };
+        let mut odd = Setup { others: vec![l(0), l(4), l(4), l(5)], ..Default::default() };
+        odd.tidy();
+        assert_eq!(odd.layouts().iter().map(|l| l.id).collect::<Vec<_>>(), [0, 1, 2]);
     }
 
     #[test]

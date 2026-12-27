@@ -90,15 +90,15 @@ pub fn offer() -> bool {
     match logic::update_step(mine, was) {
         // Si se abriera esta, habría dos copias y la de siempre dejaría de ser la que se usa.
         Step::Same => {
-            shell::info(NAME, &format!("Ya tienes Initial {}. Se abrirá la que ya tienes, en:\n{}\n\nPuedes borrar el archivo que acabas de abrir.", text(was), old.display()));
+            shell::info(NAME, &t!("Ya tienes Initial {0}. Se abrirá la que ya tienes, en:\n{1}\n\nPuedes borrar el archivo que acabas de abrir.", text(was), old.display()));
             start(&old, None);
         }
         Step::Older => {
-            shell::info(NAME, &format!("Ya tienes Initial {}, que es más nueva que esta ({}). Se abrirá la que ya tienes.", text(was), text(mine)));
+            shell::info(NAME, &t!("Ya tienes Initial {0}, que es más nueva que esta ({1}). Se abrirá la que ya tienes.", text(was), text(mine)));
             start(&old, None);
         }
         Step::Update => {
-            let ask = format!("¿Actualizar Initial de {} a {}?\n\nSe reemplaza el programa que está en:\n{}\n\nTu configuración se conserva.", text(was), text(mine), old.display());
+            let ask = t!("¿Actualizar Initial de {0} a {1}?\n\nSe reemplaza el programa que está en:\n{2}\n\nTu configuración se conserva.", text(was), text(mine), old.display());
             if !shell::ask(NAME, &ask) {
                 start(&old, None);
                 return true;
@@ -106,7 +106,7 @@ pub fn offer() -> bool {
             match replace(&me, &old, open.filter(|o| o.1 == old).map(|o| o.0)) {
                 Ok(()) => start(&old, Some(UPDATED)),
                 Err(e) => {
-                    shell::error(NAME, &format!("No se pudo actualizar: {e}\n\nSigues con la versión {}. También puedes cerrarla desde la bandeja, con Salir, y copiar este archivo en su lugar.", text(was)));
+                    shell::error(NAME, &t!("No se pudo actualizar: {0}\n\nSigues con la versión {1}. También puedes cerrarla desde la bandeja, con Salir, y copiar este archivo en su lugar.", e, text(was)));
                     start(&old, None);
                 }
             }
@@ -119,7 +119,7 @@ pub fn offer() -> bool {
 fn start(exe: &Path, arg: Option<&str>) {
     let dir = exe.parent().unwrap_or(Path::new("."));
     if let Err(e) = std::process::Command::new(exe).args(arg).current_dir(dir).spawn() {
-        shell::error(NAME, &format!("No se pudo abrir {}: {e}", exe.display()));
+        shell::error(NAME, &t!("No se pudo abrir {0}: {1}", exe.display(), e));
     }
 }
 
@@ -135,7 +135,7 @@ fn replace(new: &Path, old: &Path, pid: Option<u32>) -> io::Result<()> {
         f.sync_all()?;
         drop(f);
         if std::fs::read(&ready)? != bytes {
-            return Err(io::Error::other("la copia no quedó completa"));
+            return Err(io::Error::other(t!("la copia no quedó completa")));
         }
         if let Some(pid) = pid {
             close(pid)?;
@@ -163,7 +163,7 @@ fn staged(exe: &Path) -> PathBuf {
 /// Pide a la copia abierta que se cierre. La 0.2.0 no conoce ese aviso: a esa la cierra Windows,
 /// sin perder nada porque todo lo que guarda ya está completo en el disco.
 fn close(pid: u32) -> io::Result<()> {
-    let denied = || io::Error::other("Windows no deja cerrar la que está abierta, quizá porque corre como administrador");
+    let denied = || io::Error::other(t!("Windows no deja cerrar la que está abierta, quizá porque corre como administrador"));
     let p = Process::open(pid, PROCESS_SYNCHRONIZE | PROCESS_TERMINATE).ok_or_else(denied)?;
     let gone = |wait: Duration| unsafe { WaitForSingleObject(p.0, wait.as_millis() as u32) } == WAIT_OBJECT_0;
     shell::ask_to_quit();

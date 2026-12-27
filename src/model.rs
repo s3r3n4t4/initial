@@ -17,14 +17,14 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Headphones => "Audífonos",
-            Kind::Speakers => "Bocinas",
-            Kind::MonitorAudio => "Audio de monitor",
-            Kind::Microphone => "Micrófono",
-            Kind::Display => "Monitor",
-            Kind::Webcam => "Webcam",
-            Kind::Mouse => "Mouse",
-            Kind::Keyboard => "Teclado",
+            Kind::Headphones => t!("Audífonos"),
+            Kind::Speakers => t!("Bocinas"),
+            Kind::MonitorAudio => t!("Audio de monitor"),
+            Kind::Microphone => t!("Micrófono"),
+            Kind::Display => t!("Monitor"),
+            Kind::Webcam => t!("Webcam"),
+            Kind::Mouse => t!("Mouse"),
+            Kind::Keyboard => t!("Teclado"),
         }
     }
 }
@@ -48,18 +48,18 @@ pub enum Conn {
 impl Conn {
     pub fn label(self) -> &'static str {
         match self {
-            Conn::Usb => "USB",
-            Conn::Bluetooth => "Bluetooth",
-            Conn::Wireless24 => "Receptor 2.4 GHz",
-            Conn::Jack => "Jack 3.5 mm",
-            Conn::Hdmi => "HDMI",
-            Conn::DisplayPort => "DisplayPort",
-            Conn::UsbC => "USB-C",
-            Conn::Dvi => "DVI",
-            Conn::Vga => "VGA",
-            Conn::Internal => "Integrado",
-            Conn::Virtual => "Virtual",
-            Conn::Other => "Otra conexión",
+            Conn::Usb => t!("USB"),
+            Conn::Bluetooth => t!("Bluetooth"),
+            Conn::Wireless24 => t!("Receptor 2.4 GHz"),
+            Conn::Jack => t!("Jack 3.5 mm"),
+            Conn::Hdmi => t!("HDMI"),
+            Conn::DisplayPort => t!("DisplayPort"),
+            Conn::UsbC => t!("USB-C"),
+            Conn::Dvi => t!("DVI"),
+            Conn::Vga => t!("VGA"),
+            Conn::Internal => t!("Integrado"),
+            Conn::Virtual => t!("Virtual"),
+            Conn::Other => t!("Otra conexión"),
         }
     }
 }
@@ -214,6 +214,8 @@ pub struct Config {
     pub past_done: bool,
     /// Programas que abren al iniciar y su lugar.
     pub setup: crate::setup::Setup,
+    /// `None` en una configuración de cuando la app solo hablaba español.
+    pub lang: Option<crate::lang::Lang>,
 }
 
 impl Default for Config {
@@ -235,6 +237,7 @@ impl Default for Config {
             mic_muted: BTreeSet::new(),
             past_done: false,
             setup: Default::default(),
+            lang: None,
         }
     }
 }

@@ -1,8 +1,7 @@
 #![windows_subsystem = "windows"]
 //! Initial: cómo arranca tu PC y qué accesorios usa. Todo local.
-use initial_core::config::Store;
-use initial_core::crash;
-use initial_core::engine;
+use initial_core::config::{self, Store};
+use initial_core::{crash, engine, lang, t};
 use initial_core::ui::App;
 use initial_core::win::shell::{self, TrayAction};
 use initial_core::win::update;
@@ -12,6 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn main() {
     shell::safe_libraries();
+    lang::set(config::language(&shell::data_dir()));
     let hidden = std::env::args().any(|a| a == "--oculto");
     // Va antes que todo lo demás: si esta es una versión nueva, reemplaza a la que ya está.
     if !hidden && update::offer() {
@@ -21,17 +21,17 @@ fn main() {
         return;
     }
     if !shell::adopt_old_name() {
-        shell::info("Initial", "Accesories Gateway, la versión anterior, sigue abierta. Ciérrala desde su ícono en la bandeja, con Salir, y vuelve a abrir Initial.");
+        shell::info("Initial", t!("Accesories Gateway, la versión anterior, sigue abierta. Ciérrala desde su ícono en la bandeja, con Salir, y vuelve a abrir Initial."));
         return;
     }
     crash::install(shell::data_dir());
     let updated = std::env::args().any(|a| a == update::UPDATED);
     match catch_unwind(AssertUnwindSafe(|| run(hidden, updated))) {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => shell::error("Initial", &format!("No se pudo abrir la ventana: {e}")),
+        Ok(Err(e)) => shell::error("Initial", &t!("No se pudo abrir la ventana: {0}", e)),
         Err(_) => {
             shell::remove_icon();
-            shell::error("Initial", &format!("Initial se cerró por una falla. Vuelve a abrirla.\n\nEl detalle quedó solo en esta PC, en {}. Si se repite, escríbeme desde Ajustes, Soporte.", crash::place()));
+            shell::error("Initial", &t!("Initial se cerró por una falla. Vuelve a abrirla.\n\nEl detalle quedó solo en esta PC, en {0}. Si se repite, escríbeme desde Ajustes, Soporte.", crash::place()));
         }
     }
 }
@@ -56,7 +56,7 @@ fn run(hidden: bool, updated: bool) -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |cc| {
             let hwnd = match cc.window_handle()?.as_raw() {
                 RawWindowHandle::Win32(h) => h.hwnd.get(),
-                _ => return Err("ventana no compatible".into()),
+                _ => return Err(t!("ventana no compatible").into()),
             };
             let ctx = cc.egui_ctx.clone();
             let (handle, changed) = engine::start(store, hidden, Box::new(move || ctx.request_repaint()));

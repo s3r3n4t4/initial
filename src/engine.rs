@@ -1,13 +1,15 @@
 //! Motor: un hilo que detecta cambios, aplica prioridades y perfiles, y vigila.
 use crate::config::{Store, Tamper};
+use crate::lang;
 use crate::logic::{self, Tracker, drop_virtual, review};
 use crate::model::*;
-use crate::runner::{self, Learned};
-use crate::setup::{self, Installed, Monitor, Place, RunState, StartApp, Target};
+use crate::runner::{self, Ending, Learned};
+use crate::setup::{self, Installed, Monitor, Place, RunState, StartApp, Target, Win};
 use crate::win::{self, audio::{Audio, MuteGuard}, desktop, display, input, pnp, sensors, shell, sound, updates};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,17 +48,46 @@ pub enum Cmd {
     /// Lee los programas instalados. Tarda unos segundos la primera vez.
     LoadApps,
     AppsLoaded(Vec<Installed>),
-    /// Agrega un programa. Si está abierto, toma su lugar actual.
-    AddApp(Target),
-    /// Copia lo que está abierto como acomodo inicial.
-    Capture,
+    /// Agrega un programa a un acomodo. Si está abierto, toma su lugar actual.
+    AddApp(u32, Target),
+    /// Cambia los programas de un acomodo por lo que está abierto.
+    Capture(u32),
+    /// Crea un acomodo sin activarlo.
+    NewLayout(String, Origin),
+    /// Activa otro acomodo. Si hay ventanas que no son suyas, primero pregunta qué hacer con ellas.
+    Activate(u32),
+    /// La respuesta: cerrarlas, dejarlas abiertas, o `None` para no cambiar nada.
+    Switch(Option<bool>),
+    /// Qué hacer si un programa no se cierra: `runner::STOP` o `runner::GO_ON`.
+    Answer(u8),
+    SwitchState(Vec<String>, bool),
+    SwitchEnded(u32, Ending, Vec<String>),
     /// Abre y acomoda los programas ahora.
     RunSetup,
     SetupState(u32, RunState, Option<Learned>),
-    SetupEnded { boot: bool },
+    /// `tell`: se avisa en la bandeja cómo quedó.
+    SetupEnded { tell: bool },
     /// Deshace lo que la app cambió y borra sus datos. Responde con lo que no pudo quitar.
     Uninstall(Sender<Vec<String>>),
     Quit(Sender<()>),
+}
+
+/// Con qué empieza un acomodo nuevo.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Origin {
+    #[default]
+    Empty,
+    Copy(u32),
+    Open,
+}
+
+/// El cambio a otro acomodo, mientras dura.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Switching {
+    /// Falta que el usuario diga qué hacer con estas ventanas.
+    Ask { to: u32, open: Vec<String> },
+    /// Se están cerrando. `waiting`: alguna espera la respuesta del usuario.
+    Closing { to: u32, left: Vec<String>, waiting: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -108,6 +139,7 @@ pub struct Snapshot {
     /// Cómo va cada programa desde la última vez que se acomodaron.
     pub run: BTreeMap<u32, RunState>,
     pub running: bool,
+    pub switching: Option<Switching>,
 }
 
 impl Default for MouseProfile {
@@ -117,6 +149,11 @@ impl Default for MouseProfile {
 }
 
 impl Snapshot {
+    /// Si es el acomodo al que se está cambiando: mientras tanto no se puede vaciar ni eliminar.
+    pub fn arriving(&self, id: u32) -> bool {
+        matches!(&self.switching, Some(Switching::Ask { to, .. } | Switching::Closing { to, .. }) if *to == id)
+    }
+
     pub fn device(&self, key: &str) -> Option<&Device> {
         self.devices.iter().find(|d| d.key == key)
     }
@@ -126,6 +163,16 @@ impl Snapshot {
     pub fn update_for(&self, d: &Device) -> Option<&DriverUpdate> {
         self.updates.iter().find(|u| d.hw_ids.iter().any(|h| h.eq_ignore_ascii_case(&u.hw_id)))
     }
+}
+
+/// En desarrollo, `INITIAL_SOLO` limita qué programas se pueden cerrar, para probar sin tocar lo demás.
+#[cfg(debug_assertions)]
+fn may_close(w: &Win) -> bool {
+    std::env::var("INITIAL_SOLO").map_or(true, |only| only.split(';').any(|f| f.eq_ignore_ascii_case(w.file())))
+}
+#[cfg(not(debug_assertions))]
+fn may_close(_: &Win) -> bool {
+    true
 }
 
 pub type Shared = Arc<Mutex<Arc<Snapshot>>>;
@@ -187,6 +234,10 @@ struct Engine {
     shared: Shared,
     wake: Arc<dyn Fn() + Send + Sync>,
     loading: bool,
+    /// Lo que el usuario decide mientras se cierran ventanas.
+    answer: Arc<AtomicU8>,
+    /// Las ventanas que se mostraron al preguntar si se cierran.
+    asked: Vec<(isize, String)>,
 }
 
 /// Arranca el motor. `boot`: lo abrió Windows al iniciar sesión. `wake` pide a la interfaz que se vuelva a dibujar.
@@ -214,7 +265,7 @@ pub fn start(store: Store, boot: bool, wake: Box<dyn Fn() + Send + Sync>) -> (Ha
             *last = Arc::new(Snapshot { mics_silent: false, ready: true, stopped: true, ..(**last).clone() });
             drop(last);
             shell::set_busy(false);
-            shell::balloon("Initial dejó de funcionar", "Ciérrala desde este ícono, con Salir, y vuelve a abrirla.");
+            shell::balloon(t!("Initial dejó de funcionar"), t!("Ciérrala desde este ícono, con Salir, y vuelve a abrirla."));
             again();
         }
     });
@@ -228,7 +279,7 @@ impl Engine {
         let audio = match Audio::new(ping) {
             Ok(a) => Some(a),
             Err(e) => {
-                snap.problem = Some(format!("No se pudo leer el audio de Windows: {}", e.message()));
+                snap.problem = Some(t!("No se pudo leer el audio de Windows: {0}", e.message()));
                 None
             }
         };
@@ -252,15 +303,21 @@ impl Engine {
             shared,
             wake,
             loading: false,
+            answer: Default::default(),
+            asked: vec![],
         };
+        if e.first_run {
+            e.cfg.lang = Some(lang::now());
+        }
+        lang::set(e.cfg.lang.unwrap_or_default());
         if let Some(t) = l.tamper {
             e.report_tamper(t);
         }
         if l.lost {
-            let detail = "El archivo estaba dañado o es de una versión más nueva, así que la app empezó de cero. Una copia quedó en su carpeta, con la terminación .bak.";
-            e.snap.problem = Some(format!("No se pudo leer tu configuración. {detail} Si algún micrófono se quedó en silencio, actívalo en Sonido de Windows."));
-            shell::balloon("No se pudo leer tu configuración", detail);
-            e.log(vec![Event { ts: win::now(), kind: EventKind::ConfigTampered, title: "No se pudo leer la configuración".into(), detail: detail.into(), key: None, resolved: true }]);
+            let detail = t!("El archivo estaba dañado o es de una versión más nueva, así que la app empezó de cero. Una copia quedó en su carpeta, con la terminación .bak.");
+            e.snap.problem = Some(t!("No se pudo leer tu configuración. {0} Si algún micrófono se quedó en silencio, actívalo en Sonido de Windows.", detail));
+            shell::balloon(t!("No se pudo leer tu configuración"), detail);
+            e.log(vec![Event { ts: win::now(), kind: EventKind::ConfigTampered, title: t!("No se pudo leer la configuración").into(), detail: detail.into(), key: None, resolved: true }]);
         }
         e
     }
@@ -271,7 +328,7 @@ impl Engine {
         self.watch();
         // Con una alerta en la configuración no se abre nada: podría haberla escrito alguien más.
         if boot && self.cfg.setup.on && self.tamper.is_none() {
-            self.run_setup(true);
+            self.run_setup(true, true);
         }
         self.publish();
         let (mut due, mut first): (Option<Instant>, Option<Instant>) = (None, None);
@@ -352,7 +409,7 @@ impl Engine {
             Some(Tamper::Unverified) => return,
         };
         if let Err(e) = saved {
-            self.snap.problem = Some(format!("No se pudo guardar la configuración: {e}"));
+            self.snap.problem = Some(t!("No se pudo guardar la configuración: {0}", e));
         }
     }
 
@@ -365,10 +422,10 @@ impl Engine {
     fn offer(&self, news: &[&Event]) {
         match news {
             [] => {}
-            [e] => shell::offer(&e.title, &format!("{} Toca aquí para configurarlo.", e.detail), e.key.clone()),
+            [e] => shell::offer(&e.title, &t!("{0} Toca aquí para configurarlo.", e.detail), e.key.clone()),
             [e, ..] => {
                 let names: Vec<String> = news.iter().filter_map(|e| e.key.as_deref()).map(|k| self.cfg.title(k)).collect();
-                shell::offer(&format!("{} dispositivos de audio nuevos", news.len()), &format!("{}. Toca aquí para configurarlos.", names.join(", ")), e.key.clone());
+                shell::offer(&t!("{0} dispositivos de audio nuevos", news.len()), &t!("{0}. Toca aquí para configurarlos.", names.join(", ")), e.key.clone());
             }
         }
     }
@@ -387,20 +444,20 @@ impl Engine {
 
     fn save_events(&mut self) {
         if let Err(e) = self.store.save_events(&self.snap.events) {
-            self.snap.problem = Some(format!("No se pudo guardar el historial: {e}"));
+            self.snap.problem = Some(t!("No se pudo guardar el historial: {0}", e));
         }
     }
 
     fn report_tamper(&mut self, t: Tamper) {
         let detail = match t {
-            Tamper::Modified => "Otro programa o persona modificó el archivo. La app sigue usando tu última versión.",
-            Tamper::Unverified => "Falta la copia protegida o no corresponde a este usuario, así que no se pudo verificar.",
+            Tamper::Modified => t!("Otro programa o persona modificó el archivo. La app sigue usando tu última versión."),
+            Tamper::Unverified => t!("Falta la copia protegida o no corresponde a este usuario, así que no se pudo verificar."),
         };
         self.tamper = Some(t);
         self.log(vec![Event {
             ts: win::now(),
             kind: EventKind::ConfigTampered,
-            title: "La configuración cambió fuera de la app".into(),
+            title: t!("La configuración cambió fuera de la app").into(),
             detail: detail.into(),
             key: None,
             resolved: false,
@@ -546,7 +603,7 @@ impl Engine {
         let Some(v) = self.cfg.devices.get(key).and_then(Saved::start_volume) else { return };
         let (Some(a), Some(d)) = (&self.audio, self.snap.device(key)) else { return };
         if let Err(e) = a.set_volume(&d.sys_id, v) {
-            self.snap.problem = Some(format!("{} no aceptó el volumen: {}", d.name, e.message()));
+            self.snap.problem = Some(t!("{0} no aceptó el volumen: {1}", d.name, e.message()));
         } else if v > 0 && List::of(d.kind) == Some(List::Output) {
             // Con un volumen fijado se espera oírlo. Un micrófono en silencio nunca se activa solo.
             let _ = a.set_mute(&d.sys_id, false);
@@ -598,11 +655,11 @@ impl Engine {
     fn activate(&mut self, i: usize, key: &str) {
         let Some(d) = self.snap.device(key).cloned() else { return };
         let r = if i == 2 {
-            display::set_primary(&d.sys_id, false).map_err(|e| format!("código {e}"))
+            display::set_primary(&d.sys_id, false).map_err(|e| t!("código {0}", e))
         } else {
-            self.audio.as_ref().map_or(Err("audio no disponible".into()), |a| a.set_default(&d.sys_id, self.cfg.calls).map_err(|e| e.message()))
+            self.audio.as_ref().map_or(Err(t!("audio no disponible").into()), |a| a.set_default(&d.sys_id, self.cfg.calls).map_err(|e| e.message()))
         };
-        self.snap.problem = r.err().map(|e| format!("Windows no aceptó usar {}: {e}", self.cfg.title(key)));
+        self.snap.problem = r.err().map(|e| t!("Windows no aceptó usar {0}: {1}", self.cfg.title(key), e));
         self.read_current();
     }
 
@@ -646,7 +703,7 @@ impl Engine {
                         self.save();
                     }
                     if !input::set_layout(*h) {
-                        self.snap.problem = Some("Esa distribución de teclado ya no está instalada en Windows.".into());
+                        self.snap.problem = Some(t!("Esa distribución de teclado ya no está instalada en Windows.").into());
                     }
                 }
                 (None, Some(b)) => {
@@ -677,13 +734,13 @@ impl Engine {
         self.cfg.mic_block = false;
         self.guard_mics();
         if !self.cfg.mic_muted.is_empty() {
-            left.push("Un micrófono que no está conectado se quedó en silencio. Actívalo en Sonido de Windows cuando lo conectes.".into());
+            left.push(t!("Un micrófono que no está conectado se quedó en silencio. Actívalo en Sonido de Windows cuando lo conectes.").into());
         }
         self.restore_input();
         if !shell::clear_autostart() {
-            left.push("Windows no dejó quitar el inicio automático.".into());
+            left.push(t!("Windows no dejó quitar el inicio automático.").into());
         }
-        left.extend(self.store.wipe().iter().map(|p| format!("No se pudo borrar {}", p.display())));
+        left.extend(self.store.wipe().iter().map(|p| t!("No se pudo borrar {0}", p.display())));
         left
     }
 
@@ -709,7 +766,7 @@ impl Engine {
         // Los audífonos y su micrófono son el mismo accesorio.
         let same = |k: &str| k == key || (mac.is_some() && logic::bt_address(k) == mac.as_deref());
         if self.snap.devices.iter().any(|d| same(&d.key)) {
-            self.snap.problem = Some(format!("{title} está conectado. Apágalo o desenchúfalo primero."));
+            self.snap.problem = Some(t!("{0} está conectado. Apágalo o desenchúfalo primero.", title));
             return;
         }
         match &mac {
@@ -719,7 +776,7 @@ impl Engine {
                 if let Err(e) = pnp::unpair(m)
                     && !gone(e)
                 {
-                    self.snap.problem = Some(format!("Windows no dejó desconectar {title} (código {e}). Quítalo en la ventana de Bluetooth que se abrió."));
+                    self.snap.problem = Some(t!("Windows no dejó desconectar {0} (código {1}). Quítalo en la ventana de Bluetooth que se abrió.", title, e));
                     shell::open_bluetooth();
                     return;
                 }
@@ -734,22 +791,106 @@ impl Engine {
         self.save();
     }
 
-    fn run_setup(&mut self, boot: bool) {
-        if self.snap.running || self.cfg.setup.apps.is_empty() {
+    /// Lo que está abierto y no es del acomodo `to`.
+    fn strangers(&self, to: u32) -> Vec<(isize, String)> {
+        let Some(l) = self.cfg.setup.layout(to) else { return vec![] };
+        let wins = desktop::windows();
+        let stay = runner::keep(&l.apps, &wins, &desktop::monitors());
+        let all = self.snap.installed.as_deref().map_or(&[][..], |v| v);
+        wins.iter().filter(|w| !stay.contains(&w.hwnd) && may_close(w)).map(|w| (w.hwnd, setup::owner(all, w).map_or_else(|| w.file().to_string(), |i| i.name.clone()))).collect()
+    }
+
+    fn activate_layout(&mut self, to: u32) {
+        if self.snap.running || self.snap.switching.is_some() {
             return;
         }
         if self.on_hold() {
-            self.snap.problem = Some("Primero revisa la configuración: hasta entonces la app no abre programas.".into());
+            self.snap.problem = Some(t!("Primero revisa la configuración: hasta entonces la app no abre programas.").into());
+            return;
+        }
+        // Lo que se dijo de un cambio anterior ya no aplica.
+        self.snap.problem = None;
+        self.asked = self.strangers(to);
+        let open = setup::counted(self.asked.iter().map(|w| w.1.clone()));
+        if open.is_empty() {
+            self.launch(to);
+        } else {
+            self.snap.switching = Some(Switching::Ask { to, open });
+        }
+    }
+
+    fn switch(&mut self, close: Option<bool>) {
+        let Some(Switching::Ask { to, .. }) = self.snap.switching.take() else { return };
+        match close {
+            None => {}
+            Some(false) => self.launch(to),
+            Some(true) => {
+                self.snap.switching = Some(Switching::Closing { to, left: vec![], waiting: false });
+                shell::set_busy(true);
+                self.answer.store(runner::WAIT, Ordering::Relaxed);
+                // Solo lo que salió en la pregunta: lo que se abrió después se queda.
+                let mut wins = self.strangers(to);
+                wins.retain(|w| self.asked.iter().any(|a| a.0 == w.0));
+                let (answer, tx) = (self.answer.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    let end = catch_unwind(AssertUnwindSafe(|| {
+                        runner::close(wins, &answer, |left, waiting| {
+                            let _ = tx.send(Cmd::SwitchState(left, waiting));
+                        })
+                    }));
+                    let (end, denied) = end.unwrap_or((Ending::Stopped(None), vec![]));
+                    let _ = tx.send(Cmd::SwitchEnded(to, end, denied));
+                });
+            }
+        }
+    }
+
+    fn switch_ended(&mut self, to: u32, end: Ending, denied: Vec<String>) {
+        self.snap.switching = None;
+        shell::set_busy(false);
+        if let Ending::Stopped(who) = end {
+            let now = self.cfg.setup.name(&self.cfg.setup.active);
+            self.snap.problem = Some(match who {
+                Some(w) => t!("{0} se quedó abierto, así que el cambio se detuvo. Sigue activo {1}.", w, now),
+                None => t!("Detuviste el cambio. Sigue activo {0}.", now),
+            });
+            return;
+        }
+        if !denied.is_empty() {
+            self.snap.problem = Some(t!("Windows no dejó cerrar {0}. Quizá corre como administrador.", setup::counted(denied.into_iter()).join(", ")));
+        }
+        self.launch(to);
+    }
+
+    /// Activa un acomodo y abre sus programas.
+    fn launch(&mut self, to: u32) {
+        if self.cfg.setup.layout(to).is_none_or(|l| l.apps.is_empty()) {
+            self.snap.problem = Some(t!("Ese acomodo ya no tiene programas, así que el cambio se detuvo. Sigue activo {0}.", self.cfg.setup.name(&self.cfg.setup.active)));
+            return;
+        }
+        if self.cfg.setup.activate(to) {
+            self.snap.run.clear();
+            self.save();
+            self.run_setup(false, true);
+        }
+    }
+
+    fn run_setup(&mut self, boot: bool, tell: bool) {
+        if self.snap.running || self.snap.switching.is_some() || self.cfg.setup.active.apps.is_empty() {
+            return;
+        }
+        if self.on_hold() {
+            self.snap.problem = Some(t!("Primero revisa la configuración: hasta entonces la app no abre programas.").into());
             return;
         }
         self.snap.running = true;
         // Desde ya: si algo falla antes de empezar, que cuenten como pendientes.
-        self.snap.run = self.cfg.setup.apps.iter().map(|a| (a.id, RunState::Waiting)).collect();
+        self.snap.run = self.cfg.setup.active.apps.iter().map(|a| (a.id, RunState::Waiting)).collect();
         shell::set_busy(true);
         if boot {
-            shell::notice(&setup::opening(self.cfg.setup.apps.len()), "Te aviso cuando estén en su lugar.");
+            shell::notice(&setup::opening(self.cfg.setup.active.apps.len()), t!("Te aviso cuando estén en su lugar."));
         }
-        let (apps, tx) = (self.cfg.setup.apps.clone(), self.tx.clone());
+        let (apps, tx) = (self.cfg.setup.active.apps.clone(), self.tx.clone());
         std::thread::spawn(move || {
             desktop::init_shell_thread();
             // Aunque falle, se avisa que terminó: si no, el botón se quedaría esperando.
@@ -758,47 +899,63 @@ impl Engine {
                     let _ = tx.send(Cmd::SetupState(id, state, learned));
                 })
             }));
-            let _ = tx.send(Cmd::SetupEnded { boot });
+            let _ = tx.send(Cmd::SetupEnded { tell });
         });
     }
 
-    /// Al iniciar sesión la ventana está oculta: el resultado se avisa en la bandeja.
-    fn setup_ended(&mut self, boot: bool) {
+    /// Al iniciar sesión la ventana está oculta, y al cambiar de acomodo queda detrás: el resultado se avisa en la bandeja.
+    fn setup_ended(&mut self, tell: bool) {
         self.snap.running = false;
         shell::set_busy(false);
-        if !boot {
+        if !tell {
             return;
         }
-        let apps = &self.cfg.setup.apps;
+        let l = &self.cfg.setup.active;
+        let apps = &l.apps;
         let state = |a: &StartApp| self.snap.run.get(&a.id);
-        let bad: Vec<String> = apps.iter().filter(|a| state(a).is_some_and(|r| *r != RunState::Done)).map(|a| self.cfg.setup.title(a)).collect();
+        let bad: Vec<String> = apps.iter().filter(|a| state(a).is_some_and(|r| *r != RunState::Done)).map(|a| l.title(a)).collect();
         // Si la lista cambió mientras tanto, el usuario está en la app y ahí lo ve.
         let done = apps.iter().filter(|a| state(a).is_some()).count();
         if !bad.is_empty() {
-            shell::balloon("Initial Setup terminó con pendientes", &format!("Revisa en la app: {}.", bad.join(", ")));
+            shell::balloon(t!("Initial Setup terminó con pendientes"), &t!("Revisa en la app: {0}.", bad.join(", ")));
         } else if done > 0 && done == apps.len() {
-            shell::notice(&setup::ready(done), "Initial ya no moverá tus ventanas.");
+            shell::notice(&setup::ready(done), t!("Initial ya no moverá tus ventanas."));
         }
     }
 
-    fn add_app(&mut self, target: Target) {
+    fn add_app(&mut self, to: u32, target: Target) {
+        let Some(had) = self.cfg.setup.layout(to).map(|l| l.apps.clone()) else { return };
         let Some(i) = self.snap.installed.as_ref().and_then(|all| all.iter().find(|i| i.target == target)).cloned() else { return };
         self.snap.monitors = desktop::monitors();
         let all = self.snap.installed.clone().unwrap_or_default();
-        let used = self.cfg.setup.apps.iter().filter(|a| a.target == target).count();
+        let used = had.iter().filter(|a| a.target == target).count();
         let open: Vec<_> = desktop::windows().into_iter().filter(|w| setup::owner(&all, w).is_some_and(|o| o.target == target)).collect();
         let mut app = match setup::capture(open.get(used).map_or(&[], std::slice::from_ref), &all, &self.snap.monitors).pop() {
             Some(a) => a,
             None => {
                 let Some(m) = self.snap.monitors.iter().find(|m| m.primary).or(self.snap.monitors.first()) else { return };
                 let fixed = open.first().map(|w| !w.resizable);
-                let place: Place = setup::default_place(m, self.cfg.setup.apps.len());
+                let place: Place = setup::default_place(m, had.len());
                 StartApp { id: 0, name: i.name, target, exe: i.exe, fixed, account: None, place }
             }
         };
-        app.id = self.cfg.setup.next_id();
-        self.cfg.setup.apps.push(app);
-        self.save();
+        if let Some(l) = self.cfg.setup.layout_mut(to) {
+            app.id = l.next_id();
+            l.apps.push(app);
+            self.save();
+        }
+    }
+
+    /// Lo que está abierto ahora, como acomodo.
+    fn capture(&mut self) -> Vec<StartApp> {
+        self.snap.monitors = desktop::monitors();
+        let all = self.snap.installed.clone().unwrap_or_default();
+        let apps = setup::capture(&desktop::windows(), &all, &self.snap.monitors);
+        // Trae el ícono de los que no están en el menú Inicio.
+        if apps.iter().any(|a| !all.iter().any(|i| i.target == a.target)) {
+            let _ = self.tx.send(Cmd::LoadApps);
+        }
+        apps
     }
 
     fn command(&mut self, c: Cmd) {
@@ -816,7 +973,12 @@ impl Engine {
                     }
                 }
                 self.save();
-                if (Config { setup: before.setup.clone(), ..self.cfg.clone() }) == before {
+                if before.lang != self.cfg.lang {
+                    lang::set(self.cfg.lang.unwrap_or_default());
+                    // Algunos nombres los pone la app: se leen otra vez, ya traducidos.
+                    self.scan();
+                }
+                if (Config { setup: before.setup.clone(), lang: before.lang, ..self.cfg.clone() }) == before {
                     return;
                 }
                 // La ventana responde ya; aplicar un ajuste puede tardar si otro programa no contesta.
@@ -913,14 +1075,15 @@ impl Engine {
             Cmd::AcceptConfig => {
                 if let Some(c) = self.store.read_outside() {
                     self.cfg = c;
+                    lang::set(self.cfg.lang.unwrap_or_default());
                     self.settle_tamper();
                 } else {
-                    self.snap.problem = Some("El archivo modificado no se puede leer. Restaura tu versión.".into());
+                    self.snap.problem = Some(t!("El archivo modificado no se puede leer. Restaura tu versión.").into());
                 }
             }
             Cmd::LoadApps => {
                 if !std::mem::replace(&mut self.loading, true) {
-                    let (tx, known) = (self.tx.clone(), self.cfg.setup.apps.clone());
+                    let (tx, known) = (self.tx.clone(), self.cfg.setup.layouts().into_iter().flat_map(|l| l.apps.clone()).collect::<Vec<_>>());
                     std::thread::spawn(move || {
                         desktop::init_shell_thread();
                         let mut all = desktop::installed();
@@ -937,22 +1100,44 @@ impl Engine {
                 self.loading = false;
                 self.snap.installed = Some(Arc::new(all));
             }
-            Cmd::AddApp(t) => self.add_app(t),
-            Cmd::Capture => {
-                self.snap.monitors = desktop::monitors();
-                let all = self.snap.installed.clone().unwrap_or_default();
-                self.cfg.setup.apps = setup::capture(&desktop::windows(), &all, &self.snap.monitors);
-                self.snap.run.clear();
-                self.save();
-                // Trae el ícono de los que no están en el menú Inicio.
-                if self.cfg.setup.apps.iter().any(|a| !all.iter().any(|i| i.target == a.target)) {
-                    self.command(Cmd::LoadApps);
+            Cmd::AddApp(to, t) => self.add_app(to, t),
+            Cmd::Capture(to) => {
+                let apps = self.capture();
+                if to == self.cfg.setup.active.id {
+                    self.snap.run.clear();
+                }
+                if let Some(l) = self.cfg.setup.layout_mut(to) {
+                    l.apps = apps;
+                    self.save();
                 }
             }
-            Cmd::RunSetup => self.run_setup(false),
+            Cmd::NewLayout(name, from) => {
+                let apps = match from {
+                    Origin::Empty => vec![],
+                    Origin::Copy(id) => self.cfg.setup.layout(id).map(|l| l.apps.clone()).unwrap_or_default(),
+                    Origin::Open => self.capture(),
+                };
+                if self.cfg.setup.add(&name, apps) {
+                    self.save();
+                }
+            }
+            Cmd::Activate(to) => self.activate_layout(to),
+            Cmd::Switch(close) => self.switch(close),
+            Cmd::Answer(a) => self.answer.store(a, Ordering::Relaxed),
+            Cmd::SwitchState(names, waits) => {
+                if let Some(Switching::Closing { left, waiting, .. }) = &mut self.snap.switching {
+                    if waits && !*waiting {
+                        // La ventana de Initial puede quedar tapada por la que pregunta.
+                        shell::notice(t!("Hay un programa que sigue abierto"), t!("Contesta en su ventana, o decide en Initial cómo seguir."));
+                    }
+                    (*left, *waiting) = (setup::counted(names.into_iter()), waits);
+                }
+            }
+            Cmd::SwitchEnded(to, end, denied) => self.switch_ended(to, end, denied),
+            Cmd::RunSetup => self.run_setup(false, false),
             Cmd::SetupState(id, state, learned) => {
                 self.snap.run.insert(id, state);
-                if let (Some(l), Some(a)) = (learned, self.cfg.setup.get_mut(id)) {
+                if let (Some(l), Some(a)) = (learned, self.cfg.setup.active.get_mut(id)) {
                     let before = a.clone();
                     a.fixed = Some(l.fixed);
                     if l.fixed {
@@ -963,10 +1148,10 @@ impl Engine {
                     }
                 }
             }
-            Cmd::SetupEnded { boot } => self.setup_ended(boot),
+            Cmd::SetupEnded { tell } => self.setup_ended(tell),
             Cmd::SetAutostart(on) => {
                 if !shell::set_autostart(on) {
-                    self.snap.problem = Some("Windows no dejó cambiar el inicio automático.".into());
+                    self.snap.problem = Some(t!("Windows no dejó cambiar el inicio automático.").into());
                 }
             }
         }

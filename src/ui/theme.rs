@@ -37,7 +37,18 @@ pub fn font(w: W, size: f32) -> FontId {
     FontId::new(size, family)
 }
 
-pub fn install(ctx: &egui::Context) {
+/// Letras chinas de Windows. Pesan mucho, así que solo se leen cuando hacen falta.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
+pub enum Chinese {
+    #[default]
+    No,
+    /// Alcanza para mostrar "中文" en la lista de idiomas.
+    Regular,
+    /// También en negritas, con la app en chino.
+    Full,
+}
+
+pub fn fonts(ctx: &egui::Context, chinese: Chinese) {
     let mut f = FontDefinitions::empty();
     for (name, bytes) in [
         ("regular", &include_bytes!("../../assets/Geist-Regular.ttf")[..]),
@@ -46,11 +57,29 @@ pub fn install(ctx: &egui::Context) {
     ] {
         f.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
     }
-    f.families.insert(FontFamily::Proportional, vec!["regular".into()]);
-    f.families.insert(FontFamily::Monospace, vec!["regular".into()]);
-    f.families.insert(FontFamily::Name("medium".into()), vec!["medium".into()]);
-    f.families.insert(FontFamily::Name("semi".into()), vec!["semi".into()]);
+    let mut load = |name: &str, files: &[&str]| {
+        let dir = crate::win::shell::fonts_dir();
+        let found = files.iter().find_map(|n| std::fs::read(dir.join(n)).ok());
+        found.map(|b| f.font_data.insert(name.into(), Arc::new(FontData::from_owned(b)))).is_some()
+    };
+    let zh = chinese > Chinese::No && load("zh", &["msyh.ttc", "simsun.ttc"]);
+    let zh_bold = chinese == Chinese::Full && load("zh bold", &["msyhbd.ttc"]);
+    for (family, name) in [
+        (FontFamily::Proportional, "regular"),
+        (FontFamily::Monospace, "regular"),
+        (FontFamily::Name("medium".into()), "medium"),
+        (FontFamily::Name("semi".into()), "semi"),
+    ] {
+        let mut all = vec![name.to_string()];
+        all.extend((zh_bold && name == "semi").then(|| "zh bold".into()));
+        all.extend(zh.then(|| "zh".into()));
+        f.families.insert(family, all);
+    }
     ctx.set_fonts(f);
+}
+
+pub fn install(ctx: &egui::Context) {
+    fonts(ctx, Chinese::No);
     ctx.set_theme(Theme::Light);
     ctx.all_styles_mut(|s| {
         s.text_styles = [

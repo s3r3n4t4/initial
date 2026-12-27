@@ -1,4 +1,5 @@
 //! Decisiones puras: nada aquí llama a Windows.
+use crate::lang::{self, Lang};
 use crate::model::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -331,7 +332,7 @@ pub fn vendor(id: &str) -> Option<&'static str> {
 /// Receptores conocidos; Windows no distingue un receptor de un cable USB.
 pub fn is_receiver(id: &str, name: &str) -> bool {
     let n = name.to_lowercase();
-    if ["receiver", "receptor", "dongle", "wireless", "2.4g", "lightspeed", "hyperspeed"].iter().any(|w| n.contains(w)) {
+    if ["receiver", "receptor", "empfänger", "récepteur", "接收器", "dongle", "wireless", "2.4g", "lightspeed", "hyperspeed"].iter().any(|w| n.contains(w)) {
         return true;
     }
     let (Some(v), Some(p)) = (field(id, "VID_", 4), field(id, "PID_", 4)) else { return false };
@@ -392,24 +393,24 @@ pub fn announce(cfg: &Config, devices: &[Device], added: &[String], applying: bo
     let mut events = vec![];
     for mut ds in found.into_values() {
         ds.sort_by_key(|d| List::of(d.kind) != Some(List::Output));
-        let mut kinds: Vec<String> = ds.iter().map(|d| d.kind.label().to_lowercase()).collect();
+        let mut kinds: Vec<String> = ds.iter().map(|d| d.kind.label()).map(|k| if lang::now() == Lang::De { k.into() } else { k.to_lowercase() }).collect();
         kinds.dedup();
-        let mut what = kinds.join(" y ");
+        let mut what = kinds.join(t!(" y "));
         if let Some(first) = what.chars().next() {
             what.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
         }
         let result = if applying && ds.iter().all(|d| others(d).iter().any(listed)) {
-            "Quedó al final de tu lista, sin cambiar lo que usas."
+            t!("Quedó al final de tu lista, sin cambiar lo que usas.")
         } else if applying && ds.iter().all(|d| others(d).is_empty()) {
-            "Ya está en uso, porque no hay otro conectado."
+            t!("Ya está en uso, porque no hay otro conectado.")
         } else {
-            "Quedó al final de tu lista."
+            t!("Quedó al final de tu lista.")
         };
         events.push(Event {
             ts,
             kind: EventKind::NewDevice,
-            title: format!("Nuevo: {}", ds[0].name),
-            detail: format!("{what} por {}. {result}", ds[0].conn.label()),
+            title: t!("Nuevo: {0}", ds[0].name),
+            detail: t!("{0} por {1}. {2}", what, ds[0].conn.label(), result),
             key: Some(ds[0].key.clone()),
             resolved: true,
         });
@@ -490,8 +491,8 @@ pub fn review(cfg: &mut Config, devices: &[Device], fresh: &BTreeSet<String>, cu
         f.events.push(Event {
             ts,
             kind: EventKind::DriverChanged,
-            title: if routine { "Windows actualizó un driver suyo".into() } else { format!("Cambió el driver de {}", names[0]) },
-            detail: format!("{}: de {a} a {b}, archivo {inf}.", names.join(", ")),
+            title: if routine { t!("Windows actualizó un driver suyo").into() } else { t!("Cambió el driver de {0}", names[0]) },
+            detail: t!("{0}: de {1} a {2}, archivo {3}.", names.join(", "), a, b, inf),
             key: None,
             resolved: routine,
         });
@@ -509,15 +510,15 @@ pub fn review(cfg: &mut Config, devices: &[Device], fresh: &BTreeSet<String>, cu
     for (phys, ds) in unknown {
         let kbd = ds.iter().any(|d| d.kind == Kind::Keyboard);
         let what = match (kbd, ds.len() > 1) {
-            (true, true) => "Teclado y mouse desconocidos",
-            (true, false) => "Teclado desconocido",
-            _ => "Mouse desconocido",
+            (true, true) => t!("Teclado y mouse desconocidos"),
+            (true, false) => t!("Teclado desconocido"),
+            _ => t!("Mouse desconocido"),
         };
         f.events.push(Event {
             ts,
             kind: EventKind::UnknownInput,
             title: format!("{what}: {}", ds[0].name),
-            detail: format!("Se conectó por {}. Si no lo conectaste tú, desconéctalo.", ds[0].conn.label()),
+            detail: t!("Se conectó por {0}. Si no lo conectaste tú, desconéctalo.", ds[0].conn.label()),
             key: Some(phys.to_string()),
             resolved: false,
         });

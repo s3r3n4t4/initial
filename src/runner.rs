@@ -1,7 +1,8 @@
 //! Abre los programas de Initial Setup y lleva cada ventana a su lugar, una sola vez.
-use crate::setup::{Area, RunState, Show, StartApp, Win};
+use crate::setup::{Area, Monitor, RunState, Show, StartApp, Win};
 use crate::win::desktop;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,11 @@ const SETTLED: Duration = Duration::from_secs(5);
 const NEAR: i32 = 12;
 /// Lo que se espera a que un programa deje mover su ventana.
 const ANSWER: Duration = Duration::from_secs(5);
+
+/// Tras contestar una pregunta, una ventana que sigue ahí todo este tiempo es que no se quiso cerrar.
+const STAYED: Duration = Duration::from_secs(4);
+/// Lo que tarda en cerrar un programa que no pregunta nada.
+const QUICK: Duration = Duration::from_millis(1500);
 
 /// Lo que se aprende de una ventana al verla por primera vez.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,6 +111,92 @@ pub fn assign(waiting: &[(usize, &StartApp, Area)], free: &[Win]) -> Vec<(usize,
         }
     }
     out
+}
+
+/// Ventanas abiertas que ya le sirven a un acomodo: no hace falta cerrarlas, solo moverlas.
+pub fn keep(apps: &[StartApp], wins: &[Win], monitors: &[Monitor]) -> Vec<isize> {
+    let waiting: Vec<(usize, &StartApp, Area)> = apps.iter().enumerate().filter_map(|(i, a)| Some((i, a, a.place.real(a.place.monitor(monitors)?, a.is_fixed())))).collect();
+    assign(&waiting, wins).into_iter().map(|(_, w)| wins[w].hwnd).collect()
+}
+
+/// Lo que el usuario decide mientras un programa no se cierra.
+pub const WAIT: u8 = 0;
+pub const STOP: u8 = 1;
+pub const GO_ON: u8 = 2;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ending {
+    /// Ya no queda nada, o el usuario quiso seguir con lo que quedó.
+    Clear,
+    /// El usuario detuvo el cambio, o contestó que no cierra ese programa.
+    Stopped(Option<String>),
+}
+
+/// Una ventana que se pidió cerrar.
+struct Leaving {
+    hwnd: isize,
+    name: String,
+    /// Ya mostró una pregunta.
+    asked: bool,
+    /// Desde cuándo no pregunta nada.
+    free: Option<Instant>,
+}
+
+impl Leaving {
+    /// `true` si ya contestaron su pregunta y aun así se quedó. `asking`: `None` si está ocupado.
+    fn stayed(&mut self, asking: Option<bool>, now: Instant) -> bool {
+        match asking {
+            Some(false) if self.asked => now >= *self.free.get_or_insert(now) + STAYED,
+            Some(true) => {
+                (self.asked, self.free) = (true, None);
+                false
+            }
+            _ => {
+                self.free = None;
+                false
+            }
+        }
+    }
+}
+
+/// Pide que se cierren esas ventanas y espera a que se vayan, sin forzar a ninguna.
+/// `report` recibe las que quedan y si ya se está esperando al usuario. Devuelve cómo acabó y las que Windows no deja tocar.
+pub fn close(wins: Vec<(isize, String)>, answer: &AtomicU8, mut report: impl FnMut(Vec<String>, bool)) -> (Ending, Vec<String>) {
+    let start = Instant::now();
+    let (mut left, mut denied): (Vec<Leaving>, Vec<String>) = (vec![], vec![]);
+    for (hwnd, name) in wins {
+        if desktop::close(hwnd) {
+            left.push(Leaving { hwnd, name, asked: false, free: None });
+        } else if desktop::window(hwnd).is_some() {
+            denied.push(name);
+        }
+    }
+    let (mut told, mut front) = (None, None);
+    loop {
+        left.retain(|w| desktop::window(w.hwnd).is_some());
+        match answer.load(Ordering::Relaxed) {
+            _ if left.is_empty() => return (Ending::Clear, denied),
+            STOP => return (Ending::Stopped(None), denied),
+            GO_ON => return (Ending::Clear, denied),
+            _ => {}
+        }
+        let now = Instant::now();
+        if let Some(w) = left.iter_mut().find_map(|w| w.stayed(desktop::asking(w.hwnd), now).then_some(&*w)) {
+            return (Ending::Stopped(Some(w.name.clone())), denied);
+        }
+        let waiting = start.elapsed() > QUICK;
+        let state = (left.iter().map(|w| w.name.clone()).collect::<Vec<_>>(), waiting);
+        if told.as_ref() != Some(&state) {
+            report(state.0.clone(), waiting);
+            told = Some(state);
+        }
+        // Su pregunta puede haber quedado detrás de otra ventana.
+        if waiting && front != Some(left[0].hwnd) {
+            front = Some(left[0].hwnd);
+            desktop::bring(left[0].hwnd);
+        }
+        std::thread::sleep(STEP);
+    }
 }
 
 /// Abre lo que falte y acomoda todo. Bloquea hasta terminar: va en su propio hilo.
@@ -236,6 +328,34 @@ mod tests {
         assert_eq!(stuck, Placed::NoAnswer);
         assert!(t.elapsed() < Duration::from_secs(1));
         assert_eq!((within(ANSWER, || true), within(ANSWER, || false)), (Placed::Yes, Placed::Denied));
+    }
+
+    #[test]
+    fn a_program_that_is_in_both_layouts_is_not_closed() {
+        let m = Monitor { key: "m".into(), name: "m".into(), primary: true, area: Area::new(0, 0, 4000, 1000), work: Area::new(0, 0, 4000, 1000) };
+        let at = |x: i32| Place::new(&m, Area::new(x, 0, 500, 400), Show::Normal);
+        let apps = [StartApp { place: at(3000), ..app(1, r"C:\x\a.exe", None) }, StartApp { place: at(0), ..app(2, r"C:\y\b.exe", None) }];
+        let open = [win(7, r"C:\x\a.exe", 0, true), win(8, r"C:\x\a.exe", 2900, true), win(9, r"C:\z\c.exe", 0, true)];
+        // De dos ventanas del mismo programa se queda la más cercana a su lugar.
+        assert_eq!(keep(&apps, &open, std::slice::from_ref(&m)), [8]);
+        assert!(keep(&[], &open, &[m]).is_empty());
+    }
+
+    #[test]
+    fn answering_no_is_noticed_but_saving_slowly_is_not() {
+        let t = Instant::now();
+        let new = || Leaving { hwnd: 1, name: "a".into(), asked: false, free: None };
+        // Nunca preguntó: se le sigue esperando.
+        let mut w = new();
+        assert!(!w.stayed(Some(false), t) && !w.stayed(Some(false), t + STAYED * 9));
+        let mut w = new();
+        assert!(!w.stayed(Some(true), t) && !w.stayed(Some(false), t + STEP) && !w.stayed(Some(false), t + STAYED));
+        assert!(w.stayed(Some(false), t + STEP + STAYED));
+        // Ocupado guardando, o con otra pregunta: la cuenta empieza de nuevo.
+        let mut w = new();
+        w.stayed(Some(true), t);
+        w.stayed(Some(false), t + STEP);
+        assert!(!w.stayed(None, t + STAYED) && !w.stayed(Some(false), t + STAYED * 2) && !w.stayed(Some(true), t + STAYED * 4) && !w.stayed(Some(false), t + STAYED * 5));
     }
 
     #[test]

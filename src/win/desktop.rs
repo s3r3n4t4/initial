@@ -12,6 +12,7 @@ use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -157,6 +158,23 @@ pub fn windows() -> Vec<Win> {
 pub fn window(hwnd: isize) -> Option<Win> {
     let h = HWND(hwnd as *mut _);
     if !unsafe { IsWindow(Some(h)) }.as_bool() { None } else { describe(h) }
+}
+
+/// Le pide a una ventana que se cierre, como con su X: el programa puede preguntar antes.
+/// `false`: Windows no deja tocarla.
+pub fn close(hwnd: isize) -> bool {
+    unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
+/// Si tiene un cuadro de diálogo encima esperando respuesta. `None`: el programa está ocupado.
+pub fn asking(hwnd: isize) -> Option<bool> {
+    let h = HWND(hwnd as *mut _);
+    unsafe { if IsHungAppWindow(h).as_bool() { None } else { Some(!IsWindowEnabled(h).as_bool()) } }
+}
+
+/// Trae al frente una ventana que espera respuesta.
+pub fn bring(hwnd: isize) {
+    shell::show_window(hwnd, true);
 }
 
 /// Si alguien la está arrastrando en este momento.
@@ -338,7 +356,7 @@ fn wanted(name: &str, id: &str, exe: &str) -> bool {
     let (n, e, i) = (name.to_lowercase(), exe.to_lowercase(), id.to_lowercase());
     let not_app = [".txt", ".chm", ".url", ".html", ".htm", ".pdf", ".rtf", ".md", ".msc", ".bat", ".cmd"];
     !id.is_empty()
-        && !["uninstall", "desinstalar", "desinstalación"].iter().any(|w| n.contains(w))
+        && !["uninstall", "desinstalar", "desinstalación", "deinstall", "désinstall", "卸载"].iter().any(|w| n.contains(w))
         && !["http:", "https:"].iter().any(|w| i.starts_with(w))
         && !not_app.iter().any(|x| e.ends_with(x) || (e.is_empty() && i.ends_with(x)))
 }

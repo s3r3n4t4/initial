@@ -6,8 +6,10 @@ mod setup;
 mod theme;
 
 use crate::config::Tamper;
-use crate::engine::{Cmd, Handle, Snapshot};
+use crate::engine::{Cmd, Handle, Snapshot, Switching};
+use crate::lang::{self, Lang};
 use crate::model::List;
+use crate::runner;
 use crate::win::shell;
 use eframe::egui::{self, *};
 use parts::*;
@@ -35,17 +37,17 @@ pub enum Tab {
     Accessories,
 }
 
-const SETUP: [(Page, &str); 1] = [(Page::Desk, "Acomodo")];
+const SETUP: [(Page, &str); 1] = [(Page::Desk, later!("Acomodos"))];
 
 const PAGES: [(Page, &str); 8] = [
-    (Page::Output, "Bocinas y audífonos"),
-    (Page::Mics, "Micrófonos"),
-    (Page::Cameras, "Cámaras"),
-    (Page::Displays, "Monitores"),
-    (Page::Mouse, "Mouse"),
-    (Page::Keyboard, "Teclado"),
-    (Page::Watch, "Monitoreo"),
-    (Page::Drivers, "Drivers"),
+    (Page::Output, later!("Bocinas y audífonos")),
+    (Page::Mics, later!("Micrófonos")),
+    (Page::Cameras, later!("Cámaras")),
+    (Page::Displays, later!("Monitores")),
+    (Page::Mouse, later!("Mouse")),
+    (Page::Keyboard, later!("Teclado")),
+    (Page::Watch, later!("Monitoreo")),
+    (Page::Drivers, later!("Drivers")),
 ];
 
 pub struct App {
@@ -75,6 +77,7 @@ pub struct App {
     /// Cuadros que faltan para esconder la ventana al arrancar oculta.
     hide_in: u8,
     told_tray: Arc<AtomicBool>,
+    chinese: Chinese,
 }
 
 impl App {
@@ -102,6 +105,7 @@ impl App {
             confirm_forget: None,
             hide_in: if start_hidden { 2 } else { 0 },
             told_tray: Arc::new(AtomicBool::new(start_hidden)),
+            chinese: Chinese::No,
         }
     }
 
@@ -145,14 +149,14 @@ impl App {
         let pages: &[(Page, &str)] = if self.tab == Tab::Setup { &SETUP } else { &PAGES };
         for (p, name) in pages {
             let badge = if *p == Page::Watch { s.pending() } else { 0 };
-            if side_item(ui, name, self.page == *p, badge) {
+            if side_item(ui, lang::tr(name), self.page == *p, badge) {
                 self.go(*p);
             }
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             // De abajo hacia arriba: los ajustes son de toda la app y van al final, aparte
             // del interruptor, que cambia con cada función.
-            if side_item(ui, "Ajustes", self.page == Page::Settings, 0) {
+            if side_item(ui, t!("Ajustes"), self.page == Page::Settings, 0) {
                 self.go(Page::Settings);
             }
             ui.add_space(6.0);
@@ -169,8 +173,10 @@ impl App {
     fn setup_switch(&mut self, ui: &mut Ui, s: &Snapshot) {
         // Sin iniciar con Windows no hay quien los abra.
         let on = s.config.setup.on && s.autostart;
-        let help = if on { "Al entrar a tu sesión, la app abre y acomoda tus programas." } else { "Apagado: tus programas solo se acomodan cuando lo pides." };
-        if side_switch(ui, "Abrir al iniciar", help, on) {
+        let all = &s.config.setup;
+        let one = all.others.is_empty();
+        let help = if on && !one { &t!("Al entrar a tu sesión se abre {0}.", all.name(&all.active)) } else if on { t!("Al entrar a tu sesión, la app abre y acomoda tus programas.") } else { t!("Apagado: tus programas solo se acomodan cuando lo pides.") };
+        if side_switch(ui, t!("Abrir al iniciar"), help, on) {
             self.engine.edit(move |c| c.setup.on = !on);
             if !on && !s.autostart {
                 self.engine.send(Cmd::SetAutostart(true));
@@ -180,8 +186,8 @@ impl App {
 
     fn accessories_switch(&mut self, ui: &mut Ui, s: &Snapshot) {
         let on = s.config.auto;
-        let help = if on { "La app aplica siempre tu orden, volumen y perfiles." } else { "Apagada: Windows decide, como lo hace normalmente." };
-        if side_switch(ui, "Prioridad automática", help, on) {
+        let help = if on { t!("La app aplica siempre tu orden, volumen y perfiles.") } else { t!("Apagada: Windows decide, como lo hace normalmente.") };
+        if side_switch(ui, t!("Prioridad automática"), help, on) {
             self.engine.edit(move |c| c.auto = !on);
         }
     }
@@ -189,9 +195,9 @@ impl App {
     fn notices(&mut self, ui: &mut Ui, s: &Snapshot) {
         if s.config.mic_block {
             let (title, help) = if s.mics_silent {
-                ("Micrófonos bloqueados", "Todos están en silencio, también los que conectes después.")
+                (t!("Micrófonos bloqueados"), t!("Todos están en silencio, también los que conectes después."))
             } else {
-                ("El bloqueo de micrófonos está incompleto", "Windows no dejó silenciar alguno. Desconéctalo si necesitas privacidad.")
+                (t!("El bloqueo de micrófonos está incompleto"), t!("Windows no dejó silenciar alguno. Desconéctalo si necesitas privacidad."))
             };
             band(ui, INK, 16.0, |ui| {
                 ui.horizontal(|ui| {
@@ -202,7 +208,7 @@ impl App {
                         text(ui, help, W::Regular, 14.0, Color32::from_rgb(0x9a, 0xa1, 0xb0));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if secondary(ui, "Desbloquear micrófonos").clicked() {
+                        if secondary(ui, t!("Desbloquear micrófonos")).clicked() {
                             self.engine.edit(|c| c.mic_block = false);
                         }
                     });
@@ -211,19 +217,38 @@ impl App {
         }
         if self.updated {
             band(ui, SURFACE, 20.0, |ui| {
-                text(ui, format!("Listo: ya tienes Initial {}", env!("CARGO_PKG_VERSION")), W::Semi, 17.0, INK);
-                muted(ui, "Tu configuración sigue igual. Ya puedes borrar el archivo que descargaste.");
+                text(ui, t!("Listo: ya tienes Initial {0}", env!("CARGO_PKG_VERSION")), W::Semi, 17.0, INK);
+                muted(ui, t!("Tu configuración sigue igual. Ya puedes borrar el archivo que descargaste."));
                 ui.add_space(4.0);
-                if primary(ui, "Entendido").clicked() {
+                if primary(ui, t!("Entendido")).clicked() {
                     self.updated = false;
                 }
             });
         }
         if s.stopped {
             band(ui, SURFACE, 20.0, |ui| {
-                text(ui, "Initial dejó de funcionar", W::Semi, 17.0, DANGER);
-                muted(ui, "Ya no aplica tus listas ni vigila nada. Ciérrala desde la bandeja, con Salir, y vuelve a abrirla. Si se repite, escríbeme desde Ajustes, Soporte.");
-                muted(ui, format!("El detalle quedó solo en esta PC: {}", crate::crash::place()));
+                text(ui, t!("Initial dejó de funcionar"), W::Semi, 17.0, DANGER);
+                muted(ui, t!("Ya no aplica tus listas ni vigila nada. Ciérrala desde la bandeja, con Salir, y vuelve a abrirla. Si se repite, escríbeme desde Ajustes, Soporte."));
+                muted(ui, t!("El detalle quedó solo en esta PC: {0}", crate::crash::place()));
+            });
+        }
+        if let Some(Switching::Closing { left, waiting, .. }) = &s.switching {
+            band(ui, SURFACE, 20.0, |ui| {
+                if !waiting {
+                    text(ui, t!("Cerrando lo que tienes abierto…"), W::Semi, 17.0, INK);
+                    return;
+                }
+                text(ui, t!("Sigue abierto: {0}", left.join(", ")), W::Semi, 17.0, INK);
+                muted(ui, t!("Si te pregunta algo, contesta en su ventana. Initial no cierra nada a la fuerza."));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if primary(ui, t!("Seguir y dejarlo abierto")).clicked() {
+                        self.engine.send(Cmd::Answer(runner::GO_ON));
+                    }
+                    if secondary(ui, t!("Detener el cambio")).clicked() {
+                        self.engine.send(Cmd::Answer(runner::STOP));
+                    }
+                });
             });
         }
         if let Some(p) = &s.problem {
@@ -233,21 +258,21 @@ impl App {
         }
         if let Some(t) = &s.tamper {
             band(ui, SURFACE, 20.0, |ui| {
-                text(ui, "La configuración cambió fuera de la app", W::Semi, 17.0, INK);
+                text(ui, t!("La configuración cambió fuera de la app"), W::Semi, 17.0, INK);
                 muted(
                     ui,
                     match t {
-                        Tamper::Modified => "Sigo usando tu última versión, y guardo ahí lo que cambies. ¿Reconoces lo que cambió en el archivo?",
-                        Tamper::Unverified => "No encontré la copia protegida para comparar. Es normal si copiaste la carpeta desde otra PC. Revísala: hasta que la aceptes no abro programas, no aplico tus listas y no guardo cambios.",
+                        Tamper::Modified => t!("Sigo usando tu última versión, y guardo ahí lo que cambies. ¿Reconoces lo que cambió en el archivo?"),
+                        Tamper::Unverified => t!("No encontré la copia protegida para comparar. Es normal si copiaste la carpeta desde otra PC. Revísala: hasta que la aceptes no abro programas, no aplico tus listas y no guardo cambios."),
                     },
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let keep = if *t == Tamper::Modified { "Restaurar mi versión" } else { "Usar esta configuración" };
+                    let keep = if *t == Tamper::Modified { t!("Restaurar mi versión") } else { t!("Usar esta configuración") };
                     if primary(ui, keep).clicked() {
                         self.engine.send(Cmd::KeepConfig);
                     }
-                    if *t == Tamper::Modified && secondary(ui, "Aceptar el cambio").clicked() {
+                    if *t == Tamper::Modified && secondary(ui, t!("Aceptar el cambio")).clicked() {
                         self.engine.send(Cmd::AcceptConfig);
                     }
                 });
@@ -287,7 +312,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             shell::show_window(self.hwnd, false);
             if !self.told_tray.swap(true, Ordering::Relaxed) {
-                shell::notice("Sigo activo en la bandeja", "Para cerrar por completo, entra a Ajustes y elige Cerrar Initial.");
+                shell::notice(t!("Sigo activo en la bandeja"), t!("Para cerrar por completo, entra a Ajustes y elige Cerrar Initial."));
             }
         }
     }
@@ -305,6 +330,11 @@ impl eframe::App for App {
         // Un clic cambia el estado después de dibujar: hace falta un cuadro más para mostrarlo.
         if ui.input(|i| i.events.iter().any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_)))) {
             ui.ctx().request_repaint();
+        }
+        let need = if lang::now() == Lang::Zh { Chinese::Full } else if self.page == Page::Settings { Chinese::Regular } else { Chinese::No };
+        if need > self.chinese {
+            self.chinese = need;
+            theme::fonts(ui.ctx(), need);
         }
         let s = self.engine.snapshot();
         if let Some(k) = shell::touched() {
@@ -333,7 +363,7 @@ impl App {
                 ui.visuals_mut().extreme_bg_color = BG;
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if !s.ready {
-                    band(ui, BG, 60.0, |ui| muted(ui, "Buscando tus accesorios…"));
+                    band(ui, BG, 60.0, |ui| muted(ui, t!("Buscando tus accesorios…")));
                     return;
                 }
                 self.notices(ui, s);
@@ -416,6 +446,7 @@ mod tests {
             confirm_forget: None,
             hide_in: 0,
             told_tray: Arc::new(AtomicBool::new(true)),
+            chinese: Chinese::No,
         };
         (app, rx, config)
     }
@@ -598,7 +629,7 @@ mod tests {
         let m = Monitor { key: "m".into(), name: "M".into(), primary: true, area: Area::new(0, 0, 2000, 1000), work: Area::new(0, 0, 2000, 1000) };
         let at = Area::new(400, 300, 600, 400);
         let (mut app, rx, mut config) = app(&[]);
-        config.setup.apps.push(StartApp { id: 1, name: "Uno".into(), target: Target::Exe("uno".into()), exe: String::new(), fixed: Some(fixed), account: None, place: Place::new(&m, at, Show::Normal) });
+        config.setup.active.apps.push(StartApp { id: 1, name: "Uno".into(), target: Target::Exe("uno".into()), exe: String::new(), fixed: Some(fixed), account: None, place: Place::new(&m, at, Show::Normal) });
         let s = Snapshot { config: config.clone(), monitors: vec![m], ready: true, ..Default::default() };
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -643,7 +674,7 @@ mod tests {
                 f(&mut config)
             }
         }
-        config.setup.apps[0].place.clone()
+        config.setup.active.apps[0].place.clone()
     }
 
     #[test]

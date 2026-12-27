@@ -1,3 +1,5 @@
+#[macro_use]
+pub mod lang;
 pub mod browser;
 pub mod config;
 pub mod crash;

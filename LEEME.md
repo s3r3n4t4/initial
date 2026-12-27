@@ -36,6 +36,12 @@ La app no revisa sola si hay una versión nueva, porque no se conecta a internet
 4. "Probar ahora" lo aplica sin reiniciar.
 5. Enciende "Abrir al iniciar". También activa "Iniciar con Windows", que hace falta para esto.
 
+Puedes tener hasta 3 acomodos. "Nuevo acomodo" crea otro, el lápiz le cambia el nombre y "Activar" lo pone en uso: si hay otras ventanas abiertas, primero pregunta si las cierra o las deja. "Cerrar lo abierto" pide a cada programa que se cierre, como con su botón X, así que guarda antes tu trabajo.
+
+## Idioma
+
+En Ajustes, "Idioma". Al instalarla usa el de Windows; si vienes de una versión anterior, sigue en español hasta que lo cambies.
+
 ## Los dos interruptores
 
 Abajo a la izquierda, cada tab tiene el suyo:
@@ -57,7 +63,7 @@ En Ajustes, Desinstalar app. Pide confirmación y luego borra la configuración 
 
 `%LOCALAPPDATA%\Initial`. Las versiones de prueba usaban `%APPDATA%`; la app mueve esos archivos la primera vez que abre.
 
-- `config.json`: tu acomodo de programas, tus listas y perfiles. De una cuenta de Chrome solo guarda la carpeta de su perfil y su nombre, o su correo si dos se llaman igual.
+- `config.json`: tus acomodos de programas, tu idioma, tus listas y perfiles. De una cuenta de Chrome solo guarda la carpeta de su perfil y su nombre, o su correo si dos se llaman igual.
 - `config.seal`: copia cifrada por Windows para tu usuario. Sirve para detectar cambios ajenos.
 - `events.json`: historial de avisos.
 - `fallas.txt`: solo si la app falló, con el lugar del código donde pasó.
@@ -109,6 +115,7 @@ $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=pc"; cargo build --releas
 - `src/runner.rs`: abre los programas y los lleva a su lugar.
 - `src/engine.rs`: hilo que detecta, aplica y vigila.
 - `src/config.rs`: configuración y copia sellada.
+- `src/lang/`: los textos en los 6 idiomas. Una prueba falla si falta o sobra alguno.
 - `src/win/`: todo el contacto con Windows.
 - `src/ui/`: interfaz.
 

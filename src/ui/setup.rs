@@ -4,8 +4,8 @@ use super::parts::*;
 use super::rows::setting;
 use super::theme::*;
 use super::{App, band};
-use crate::engine::{Cmd, Snapshot};
-use crate::setup::{self, Area, Installed, Monitor, Place, RunState, Show, Sides, StartApp, Target};
+use crate::engine::{Cmd, Origin, Snapshot, Switching};
+use crate::setup::{self, Area, Installed, LAYOUT_NAME, LAYOUTS, Layout, Monitor, Place, RunState, Show, Sides, StartApp, Target};
 use eframe::egui::style::StyleModifier;
 use eframe::egui::*;
 use std::collections::HashMap;
@@ -26,9 +26,20 @@ struct Grab {
     start: Area,
 }
 
+/// Un nombre que se está escribiendo: el de un acomodo que ya existe o el de uno nuevo.
+struct Naming {
+    of: Option<u32>,
+    text: String,
+    origin: Origin,
+}
+
 /// Lo que recuerda la pantalla de acomodo entre un cuadro y otro.
 #[derive(Default)]
 pub struct Desk {
+    /// El acomodo que se está viendo. Sin elegir, el activo.
+    view: Option<u32>,
+    naming: Option<Naming>,
+    confirm_delete: Option<u32>,
     selected: Option<u32>,
     grab: Option<Grab>,
     /// Lugar que todavía no confirma el motor, para que nada brinque al soltar.
@@ -100,20 +111,20 @@ fn cursor(s: Sides) -> CursorIcon {
 
 fn run_label(r: RunState) -> (&'static str, Color32) {
     match r {
-        RunState::Waiting => ("En espera", MUTED),
-        RunState::Opening => ("Abriendo…", INK),
-        RunState::Done => ("En su lugar", ACCENT),
-        RunState::NoWindow => ("No abrió su ventana", DANGER),
-        RunState::Denied => ("Es de administrador", DANGER),
-        RunState::Moved => ("Se movió por su cuenta", DANGER),
+        RunState::Waiting => (t!("En espera"), MUTED),
+        RunState::Opening => (t!("Abriendo…"), INK),
+        RunState::Done => (t!("En su lugar"), ACCENT),
+        RunState::NoWindow => (t!("No abrió su ventana"), DANGER),
+        RunState::Denied => (t!("Es de administrador"), DANGER),
+        RunState::Moved => (t!("Se movió por su cuenta"), DANGER),
     }
 }
 
 fn size_label(a: &StartApp, r: &Area) -> String {
     match (a.place.show, a.fixed) {
-        (Show::Max, _) => "Maximizada".into(),
-        (Show::Min, _) => "Minimizada".into(),
-        (_, Some(true)) => "Tamaño fijo".into(),
+        (Show::Max, _) => t!("Maximizada").into(),
+        (Show::Min, _) => t!("Minimizada").into(),
+        (_, Some(true)) => t!("Tamaño fijo").into(),
         _ => format!("{} × {}", r.w, r.h),
     }
 }
@@ -137,6 +148,12 @@ impl Desk {
     /// Lugar que se dibuja: el que se está moviendo o el guardado.
     fn place<'a>(&'a self, a: &'a StartApp) -> &'a Place {
         self.pending.as_ref().filter(|p| p.0 == a.id).map_or(&a.place, |p| &p.1)
+    }
+
+    /// Cambia el acomodo que se ve. Lo que estaba a medias era del otro.
+    fn see(&mut self, id: u32) {
+        self.view = Some(id);
+        (self.selected, self.grab, self.pending, self.removed) = (None, None, None, None);
     }
 
     fn icon(&mut self, ctx: &Context, s: &Snapshot, t: &Target) -> Option<(TextureId, bool)> {
@@ -167,54 +184,66 @@ impl Desk {
 }
 
 impl App {
-    fn set_place(&mut self, ui: &Ui, id: u32, p: Place) {
+    fn set_place(&mut self, ui: &Ui, l: &Layout, id: u32, p: Place) {
         self.desk.pending = Some((id, p.clone(), ui.input(|i| i.time)));
-        self.engine.edit(move |c| {
-            if let Some(a) = c.setup.get_mut(id) {
+        self.edit_layout(l, move |l| {
+            if let Some(a) = l.get_mut(id) {
                 a.place = p;
             }
         });
     }
 
-    fn remove_app(&mut self, s: &Snapshot, a: &StartApp) {
-        let Some(i) = s.config.setup.apps.iter().position(|o| o.id == a.id) else { return };
+    fn edit_layout(&self, l: &Layout, f: impl FnOnce(&mut Layout) + Send + 'static) {
+        let id = l.id;
+        self.engine.edit(move |c| {
+            if let Some(l) = c.setup.layout_mut(id) {
+                f(l);
+            }
+        });
+    }
+
+    fn remove_app(&mut self, l: &Layout, a: &StartApp) {
+        let Some(i) = l.apps.iter().position(|o| o.id == a.id) else { return };
         // El guardado, no el que se dibuja: puede traer un movimiento sin confirmar.
-        let saved = s.config.setup.apps[i].clone();
-        self.desk.removed = Some((format!("Eliminaste {} del acomodo.", s.config.setup.title(a)), vec![(i, saved)]));
+        let saved = l.apps[i].clone();
+        self.desk.removed = Some((t!("Eliminaste {0} del acomodo.", l.title(a)), vec![(i, saved)]));
         if self.desk.selected == Some(a.id) {
             self.desk.selected = None;
         }
         let id = a.id;
-        self.engine.edit(move |c| c.setup.apps.retain(|a| a.id != id));
+        self.edit_layout(l, move |l| l.apps.retain(|a| a.id != id));
     }
 
-    fn remove_all(&mut self, s: &Snapshot) {
-        let all: Vec<(usize, StartApp)> = s.config.setup.apps.iter().cloned().enumerate().collect();
-        let what = if all.len() == 1 { "Eliminaste 1 programa del acomodo.".into() } else { format!("Eliminaste {} programas del acomodo.", all.len()) };
+    fn remove_all(&mut self, l: &Layout) {
+        let all: Vec<(usize, StartApp)> = l.apps.iter().cloned().enumerate().collect();
+        let what = if all.len() == 1 { t!("Eliminaste 1 programa del acomodo.").into() } else { t!("Eliminaste {0} programas del acomodo.", all.len()) };
         self.desk.removed = Some((what, all));
         self.desk.selected = None;
-        self.engine.edit(|c| c.setup.apps.clear());
+        self.edit_layout(l, |l| l.apps.clear());
     }
 
     /// Renglón entre el lienzo y la lista: a la izquierda, la salida para un clic
     /// equivocado; a la derecha, vaciar la lista.
-    fn under_canvas(&mut self, ui: &mut Ui, count: usize) {
+    fn under_canvas(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout) {
+        let count = l.apps.len();
         if count == 0 && self.desk.removed.is_none() {
             return;
         }
         let mut back = false;
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), eframe::egui::Layout::left_to_right(Align::Center), |ui| {
             if let Some((what, _)) = &self.desk.removed {
                 muted(ui, what.as_str());
-                back = secondary(ui, "Deshacer").clicked();
+                back = secondary(ui, t!("Deshacer")).clicked();
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
                 if count == 0 {
                     return;
                 }
                 // Con uno solo basta el bote de su fila.
-                ui.add_enabled_ui(count > 1, |ui| {
-                    if danger(ui, "Eliminar todos").on_disabled_hover_text("Solo hay un programa. Elimínalo con el bote de su fila.").clicked() {
+                let busy = s.arriving(l.id);
+                let why = if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Solo hay un programa. Elimínalo con el bote de su fila.") };
+                ui.add_enabled_ui(count > 1 && !busy, |ui| {
+                    if danger(ui, t!("Eliminar todos")).on_disabled_hover_text(why).clicked() {
                         self.desk.confirm_clear = true;
                     }
                 });
@@ -222,7 +251,7 @@ impl App {
         });
         ui.add_space(14.0);
         if back && let Some((_, apps)) = self.desk.removed.take() {
-            self.engine.edit(move |c| c.setup.restore(apps));
+            self.edit_layout(l, move |l| l.restore(apps));
         }
     }
 
@@ -231,34 +260,41 @@ impl App {
             self.desk.asked = true;
             self.engine.send(Cmd::LoadApps);
         }
+        let all = &s.config.setup;
+        let l = self.desk.view.and_then(|v| all.layout(v)).unwrap_or(&all.active);
+        let active = l.id == all.active.id;
         let now = ui.input(|i| i.time);
         if let Some((id, p, t)) = &self.desk.pending
             && self.desk.grab.is_none()
-            && (now - t > 2.0 || s.config.setup.get(*id).is_none_or(|a| a.place == *p))
+            && (now - t > 2.0 || l.get(*id).is_none_or(|a| a.place == *p))
         {
             self.desk.pending = None;
         }
-        let apps = &s.config.setup.apps;
+        let apps = &l.apps;
         dotted(ui, 30.0, |ui| {
-            section(ui, "Tu Setup inicial de sistema", "Arrastra cada programa a su lugar y usa sus orillas para cambiar el tamaño.");
+            section(ui, t!("Tu Setup inicial de sistema"), t!("Arrastra cada programa a su lugar y usa sus orillas para cambiar el tamaño."));
+            self.layout_cards(ui, s, l);
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
-                if primary(ui, "Agregar programa").clicked() {
+                if primary(ui, t!("Agregar programa")).clicked() {
                     self.desk.picker = true;
                     self.desk.query.clear();
                 }
-                ui.add_enabled_ui(s.installed.is_some(), |ui| {
-                    if secondary(ui, "Usar lo que tengo abierto").on_disabled_hover_text("Leyendo tus programas…").clicked() {
+                let busy = s.arriving(l.id);
+                let why = if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Leyendo tus programas…") };
+                ui.add_enabled_ui(s.installed.is_some() && !busy, |ui| {
+                    if secondary(ui, t!("Usar lo que tengo abierto")).on_disabled_hover_text(why).clicked() {
                         if apps.is_empty() {
-                            self.engine.send(Cmd::Capture);
+                            self.engine.send(Cmd::Capture(l.id));
                         } else {
                             self.desk.confirm_replace = true;
                         }
                     }
                 });
-                if !apps.is_empty() {
-                    ui.add_enabled_ui(!s.running, |ui| {
-                        let label = if s.running { "Acomodando…" } else { "Probar ahora" };
-                        if secondary(ui, label).on_hover_text("Abre los que falten y mueve sus ventanas").clicked() {
+                if active && !apps.is_empty() {
+                    ui.add_enabled_ui(!s.running && s.switching.is_none(), |ui| {
+                        let label = if s.running { t!("Acomodando…") } else { t!("Probar ahora") };
+                        if secondary(ui, label).on_hover_text(t!("Abre los que falten y mueve sus ventanas")).clicked() {
                             self.engine.send(Cmd::RunSetup);
                         }
                     });
@@ -266,31 +302,34 @@ impl App {
             });
         });
         band(ui, BG, 0.0, |ui| {
-            self.canvas(ui, s);
+            self.canvas(ui, s, l);
             ui.add_space(14.0);
-            self.under_canvas(ui, apps.len());
+            self.under_canvas(ui, s, l);
             if apps.is_empty() {
-                muted(ui, "Todavía no hay programas. Agrega uno, o copia lo que ya tienes abierto y ajústalo.");
+                muted(ui, t!("Todavía no hay programas. Agrega uno, o copia lo que ya tienes abierto y ajústalo."));
                 return;
             }
             rule(ui);
             for a in apps {
-                self.app_row(ui, s, a);
+                self.app_row(ui, s, l, a);
             }
         });
-        self.picker(ui, s);
-        self.replace_dialog(ui);
-        self.clear_dialog(ui, s);
+        self.picker(ui, s, l);
+        self.replace_dialog(ui, l);
+        self.clear_dialog(ui, l, active);
+        self.naming_dialog(ui, s, l);
+        self.delete_dialog(ui, s);
+        self.switch_dialog(ui, s);
     }
 
-    fn canvas(&mut self, ui: &mut Ui, s: &Snapshot) {
+    fn canvas(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout) {
         // Solo un poco más grande que los monitores, y deja a la vista el principio de la lista.
         let most = (ui.ctx().content_rect().height() * 0.54).clamp(340.0, 760.0);
         let high = canvas_height(&s.monitors, ui.available_width(), most);
         let (rect, back) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::click());
         canvas(ui.painter(), rect);
         if s.monitors.is_empty() {
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Windows no reporta ningún monitor.", font(W::Regular, 15.0), MUTED);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, t!("Windows no reporta ningún monitor."), font(W::Regular, 15.0), MUTED);
             return;
         }
         if back.clicked() {
@@ -304,7 +343,7 @@ impl App {
             p.rect_filled(r, 5, INK);
             p.rect_filled(r.shrink(BEZEL), 3, SURFACE);
             p.rect_filled(k.rect(&m.work).intersect(r.shrink(BEZEL)), 3, BG);
-            let label = format!("{}{}", m.name, if m.primary { ", principal" } else { "" });
+            let label = format!("{}{}", m.name, if m.primary { t!(", principal") } else { "" });
             let g = line(p, &label, font(W::Medium, 12.5), INK, 0.0, r.width());
             // Con fondo, para que los puntos no crucen el nombre.
             let at = pos2(r.left(), r.top() - 22.0);
@@ -313,28 +352,28 @@ impl App {
         }
 
         // La elegida se dibuja al final para que quede encima.
-        let mut order: Vec<&StartApp> = s.config.setup.apps.iter().collect();
+        let mut order: Vec<&StartApp> = l.apps.iter().collect();
         order.sort_by_key(|a| self.desk.selected == Some(a.id));
         for a in order {
-            self.app_box(ui, s, a, k);
+            self.app_box(ui, s, l, a, k);
         }
     }
 
-    fn app_box(&mut self, ui: &mut Ui, s: &Snapshot, a: &StartApp, k: Scale) {
+    fn app_box(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, a: &StartApp, k: Scale) {
         let place = self.desk.place(a).clone();
         let Some(m) = place.monitor(&s.monitors) else { return };
         let real = place.real(m, a.is_fixed());
         let shown = if place.show == Show::Max { m.work } else { real };
         let r = k.rect(&shown);
-        let id = Id::unique(("ventana", a.id));
+        let id = Id::unique(("ventana", l.id, a.id));
         let on = self.desk.selected == Some(a.id);
         let locked = a.is_fixed() || place.show != Show::Normal;
         // Los cuadrados salen de la ventana: también se toman por fuera.
         let e = ui.interact(if on && !locked { r.expand(HANDLE / 2.0) } else { r }, id, Sense::click_and_drag());
-        e.widget_info(|| WidgetInfo::selected(Role::Button, true, on, format!("{} en {}, {}", a.name, m.name, size_label(a, &real))));
+        e.widget_info(|| WidgetInfo::selected(Role::Button, true, on, t!("{0} en {1}, {2}", a.name, m.name, size_label(a, &real))));
 
-        let title = s.config.setup.title(a);
-        let (name, account) = s.config.setup.lines(a);
+        let title = l.title(a);
+        let (name, account) = l.lines(a);
         if e.clicked() || e.drag_started() {
             self.desk.selected = Some(a.id);
         }
@@ -353,9 +392,7 @@ impl App {
         if let Some(g) = self.desk.grab.as_ref().filter(|g| g.id == a.id) {
             let by = ui.input(|i| i.pointer.press_origin().zip(i.pointer.latest_pos())).map(|(a, b)| k.real(b - a));
             if let Some(by) = by.filter(|_| e.dragged()) {
-                let others: Vec<Area> = s
-                    .config
-                    .setup
+                let others: Vec<Area> = l
                     .apps
                     .iter()
                     .filter(|o| o.id != a.id && o.place.show == Show::Normal)
@@ -376,10 +413,10 @@ impl App {
             ui.ctx().set_cursor_icon(cursor(sides_at(r, p, locked)));
         }
         if e.has_focus() {
-            done = done.or(self.nudge(ui, s, a, id, real));
+            done = done.or(self.nudge(ui, s, l, a, id, real));
         }
         if let Some(p) = done {
-            self.set_place(ui, a.id, p);
+            self.set_place(ui, l, a.id, p);
         }
 
         let hot = on || e.hovered();
@@ -415,14 +452,14 @@ impl App {
     }
 
     /// Mueve con las flechas la ventana enfocada; Supr la quita.
-    fn nudge(&mut self, ui: &Ui, s: &Snapshot, a: &StartApp, id: Id, real: Area) -> Option<Place> {
+    fn nudge(&mut self, ui: &Ui, s: &Snapshot, l: &Layout, a: &StartApp, id: Id, real: Area) -> Option<Place> {
         ui.memory_mut(|m| m.set_focus_lock_filter(id, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
         let (dx, dy, gone) = ui.input(|i| {
             let n = |k: Key| i.num_presses(k) as i32 * 20;
             (n(Key::ArrowRight) - n(Key::ArrowLeft), n(Key::ArrowDown) - n(Key::ArrowUp), i.key_pressed(Key::Delete))
         });
-        if gone {
-            self.remove_app(s, a);
+        if gone && !s.arriving(l.id) {
+            self.remove_app(l, a);
             return None;
         }
         if (dx, dy) == (0, 0) || self.desk.place(a).show == Show::Max {
@@ -432,20 +469,20 @@ impl App {
         setup::monitor_of(&s.monitors, &to).map(|m| Place::new(m, to, self.desk.place(a).show))
     }
 
-    fn app_row(&mut self, ui: &mut Ui, s: &Snapshot, a: &StartApp) {
+    fn app_row(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, a: &StartApp) {
         let place = self.desk.place(a).clone();
         let Some(m) = place.monitor(&s.monitors) else { return };
         let real = place.real(m, a.is_fixed());
         let open = self.desk.selected == Some(a.id);
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
         let a = &StartApp { place, ..a.clone() };
-        let title = s.config.setup.title(a);
-        let (name, account) = s.config.setup.lines(a);
+        let title = l.title(a);
+        let (name, account) = l.lines(a);
         let missing = m.key != a.place.monitor;
-        let (state, color) = match s.run.get(&a.id) {
+        let (state, color) = match s.run.get(&a.id).filter(|_| l.id == s.config.setup.active.id) {
             Some(st) => run_label(*st),
-            None if a.fixed.is_none() => ("Sin abrir todavía", MUTED),
-            None => ("Listo", MUTED),
+            None if a.fixed.is_none() => (t!("Sin abrir todavía"), MUTED),
+            None => (t!("Listo"), MUTED),
         };
         r.widget_info(|| WidgetInfo::selected(Role::Button, true, open, &title));
         let c = rect.center().y;
@@ -454,15 +491,17 @@ impl App {
         let (x, right) = (rect.left() + 42.0, rect.right() - STATE_W - TOOL.x);
         let mid = (rect.left() + NAME_X + right) / 2.0;
         row_name(p, x, c, &name, account.as_deref(), INK, mid - x - 14.0);
-        let sub = if missing { format!("{}, su monitor no está conectado", m.name) } else { format!("{}, {}", m.name, size_label(a, &real)) };
+        let sub = if missing { t!("{0}, su monitor no está conectado", m.name) } else { format!("{}, {}", m.name, size_label(a, &real)) };
         let t = line(p, &sub, font(W::Regular, 14.0), MUTED, 0.0, right - mid - 14.0);
         put(p, pos2(mid, c - t.size().y / 2.0), t);
         let t = line(p, state, font(W::Medium, 14.0), color, 0.0, STATE_W - 44.0);
         put(p, pos2(right, c - t.size().y / 2.0), t);
         sliders(p, Rect::from_center_size(pos2(rect.right() - 15.0, c), TOOL), open, r.hovered());
         let bin = Rect::from_center_size(pos2(rect.right() - 21.0 - TOOL.x, c), TOOL);
-        if trash(ui, bin, Id::unique(("eliminar", a.id)), &format!("Eliminar {title}"), "Eliminar del acomodo. El programa sigue instalado.") {
-            self.remove_app(s, a);
+        let busy = s.arriving(l.id);
+        let tip = if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar del acomodo. El programa sigue instalado.") };
+        if trash(ui, bin, Id::unique(("eliminar", a.id)), !busy, &t!("Eliminar {0}", title), tip) {
+            self.remove_app(l, a);
         }
         focus_ring(ui, &r, rect.expand2(vec2(7.0, -4.0)), 8);
         if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -473,18 +512,18 @@ impl App {
                 Frame::new().inner_margin(Margin { left: 42, right: 0, top: 12, bottom: 18 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     ui.spacing_mut().interact_size.y = 28.0;
-                    self.app_details(ui, s, a, m, real);
+                    self.app_details(ui, s, l, a, m, real);
                 });
             });
         }
         ui.painter().hline(rect.x_range(), ui.min_rect().bottom(), Stroke::new(1.0, LINE));
     }
 
-    fn app_details(&mut self, ui: &mut Ui, s: &Snapshot, a: &StartApp, m: &Monitor, real: Area) {
+    fn app_details(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, a: &StartApp, m: &Monitor, real: Area) {
         let mut to = None;
-        self.account(ui, s, a);
+        self.account(ui, s, l, a);
         if s.monitors.len() > 1 {
-            setting(ui, "Monitor", |ui| {
+            setting(ui, t!("Monitor"), |ui| {
                 let mut pick = m.key.clone();
                 ComboBox::from_id_salt("monitor").selected_text(&m.name).width(240.0).show_ui(ui, |ui| {
                     for o in &s.monitors {
@@ -497,11 +536,11 @@ impl App {
                 }
             });
         }
-        setting(ui, "Al abrir", |ui| {
+        setting(ui, t!("Al abrir"), |ui| {
             let (names, shows): (&[&str], &[Show]) = if a.is_fixed() {
-                (&["Normal", "Minimizada"], &[Show::Normal, Show::Min])
+                (&[t!("Normal"), t!("Minimizada")], &[Show::Normal, Show::Min])
             } else {
-                (&["Normal", "Maximizada", "Minimizada"], &[Show::Normal, Show::Max, Show::Min])
+                (&[t!("Normal"), t!("Maximizada"), t!("Minimizada")], &[Show::Normal, Show::Max, Show::Min])
             };
             let on = shows.iter().position(|x| *x == a.place.show).unwrap_or(0);
             if let Some(i) = tabs(ui, names, on, 34.0, 108.0 * names.len() as f32) {
@@ -509,7 +548,7 @@ impl App {
             }
         });
         if !a.is_fixed() {
-            setting(ui, "Acomodo rápido", |ui| {
+            setting(ui, t!("Acomodo rápido"), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for (name, area) in setup::presets(&m.work) {
                     let on = a.place.show == Show::Normal && real == area;
@@ -520,7 +559,7 @@ impl App {
             });
         }
         if a.place.show != Show::Max {
-            setting(ui, "Posición", |ui| {
+            setting(ui, t!("Posición"), |ui| {
                 let (mut x, mut y) = (real.x - m.work.x, real.y - m.work.y);
                 let r = ui.add(DragValue::new(&mut x).prefix("X ").range(0..=(m.work.w - real.w).max(0)).speed(4));
                 let r = r | ui.add(DragValue::new(&mut y).prefix("Y ").range(0..=(m.work.h - real.h).max(0)).speed(4));
@@ -528,40 +567,40 @@ impl App {
                     to = Some(Place::new(m, Area { x: x + m.work.x, y: y + m.work.y, ..real }, a.place.show));
                 }
             });
-            setting(ui, "Tamaño", |ui| {
+            setting(ui, t!("Tamaño"), |ui| {
                 if a.is_fixed() {
-                    muted(ui, "Este programa no deja cambiarlo. Solo eliges dónde aparece.");
+                    muted(ui, t!("Este programa no deja cambiarlo. Solo eliges dónde aparece."));
                     return;
                 }
                 let (mut w, mut h) = (real.w, real.h);
-                let r = ui.add(DragValue::new(&mut w).prefix("Ancho ").range(setup::MIN.0..=m.work.w).speed(4));
-                let r = r | ui.add(DragValue::new(&mut h).prefix("Alto ").range(setup::MIN.1..=m.work.h).speed(4));
+                let r = ui.add(DragValue::new(&mut w).prefix(t!("Ancho ")).range(setup::MIN.0..=m.work.w).speed(4));
+                let r = r | ui.add(DragValue::new(&mut h).prefix(t!("Alto ")).range(setup::MIN.1..=m.work.h).speed(4));
                 if r.changed() {
                     to = Some(Place::new(m, Area { w, h, ..real }.inside(&m.work), a.place.show));
                 }
                 if a.fixed.is_none() {
-                    text(ui, "Si no deja cambiarlo, lo sabré al abrirlo.", W::Regular, 14.0, MUTED);
+                    text(ui, t!("Si no deja cambiarlo, lo sabré al abrirlo."), W::Regular, 14.0, MUTED);
                 }
             });
         }
         if let Some(p) = to {
-            self.set_place(ui, a.id, p);
+            self.set_place(ui, l, a.id, p);
         }
     }
 
     /// Con qué cuenta abre un navegador.
-    fn account(&mut self, ui: &mut Ui, s: &Snapshot, a: &StartApp) {
+    fn account(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, a: &StartApp) {
         let all = s.installed.iter().flat_map(|l| l.iter()).find(|i| i.target == a.target).map_or(&[][..], |i| &i.profiles[..]);
         if all.is_empty() {
             return;
         }
-        const ANY: &str = "La que elija el navegador";
-        setting(ui, "Cuenta", |ui| {
+        let any = t!("La que elija el navegador");
+        setting(ui, t!("Cuenta"), |ui| {
             let now = a.account.as_ref();
             let known = now.is_none_or(|c| all.iter().any(|p| p.account.dir == c.dir));
             let mut pick = now.map(|c| c.dir.clone());
-            ComboBox::from_id_salt("cuenta").selected_text(now.map_or(ANY, |c| &c.name)).width(240.0).height(520.0).popup_style(StyleModifier::new(long_menu)).show_ui(ui, |ui| {
-                ui.selectable_value(&mut pick, None, ANY);
+            ComboBox::from_id_salt("cuenta").selected_text(now.map_or(any, |c| &c.name)).width(240.0).height(520.0).popup_style(StyleModifier::new(long_menu)).show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, None, any);
                 for p in all {
                     let name = &p.account.name;
                     let label = if p.mail.is_empty() || name.contains(&p.mail) { name.clone() } else { format!("{name} ({})", p.mail) };
@@ -569,12 +608,12 @@ impl App {
                 }
             });
             if !known {
-                text(ui, "Ya no está en el navegador. Elige otra.", W::Regular, 14.0, DANGER);
+                text(ui, t!("Ya no está en el navegador. Elige otra."), W::Regular, 14.0, DANGER);
             }
             if pick.as_ref() != now.map(|c| &c.dir) {
                 let (id, new) = (a.id, all.iter().find(|p| Some(&p.account.dir) == pick.as_ref()).map(|p| p.account.clone()));
-                self.engine.edit(move |c| {
-                    if let Some(a) = c.setup.get_mut(id) {
+                self.edit_layout(l, move |l| {
+                    if let Some(a) = l.get_mut(id) {
                         a.account = new;
                     }
                 });
@@ -582,7 +621,7 @@ impl App {
         });
     }
 
-    fn picker(&mut self, ui: &mut Ui, s: &Snapshot) {
+    fn picker(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout) {
         if !self.desk.picker {
             return;
         }
@@ -591,16 +630,16 @@ impl App {
             ui.set_width(460.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.horizontal(|ui| {
-                heading(ui, "Agregar programa", 24.0, INK);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if secondary(ui, "Cerrar").clicked() {
+                heading(ui, t!("Agregar programa"), 24.0, INK);
+                ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
+                    if secondary(ui, t!("Cerrar")).clicked() {
                         self.desk.picker = false;
                     }
                 });
             });
             // Con borde aunque no tenga el foco, para que se note que ahí se escribe.
             let box_at = ui.painter().add(Shape::Noop);
-            let e = ui.add(TextEdit::singleline(&mut self.desk.query).hint_text("Buscar").desired_width(f32::INFINITY).margin(vec2(12.0, 8.0)));
+            let e = ui.add(TextEdit::singleline(&mut self.desk.query).hint_text(t!("Buscar")).desired_width(f32::INFINITY).margin(vec2(12.0, 8.0)));
             let border = Stroke::new(1.0, if e.has_focus() { ACCENT } else { LINE });
             ui.painter().set(box_at, Shape::rect_stroke(e.rect, 8, border, StrokeKind::Outside));
             if ui.memory(|m| m.focused().is_none()) {
@@ -608,14 +647,14 @@ impl App {
             }
             let Some(all) = &s.installed else {
                 ui.set_height(360.0);
-                muted(ui, "Leyendo tus programas…");
+                muted(ui, t!("Leyendo tus programas…"));
                 return;
             };
             let q = self.desk.query.trim().to_lowercase();
             let found: Vec<&Installed> = all.iter().filter(|i| i.name.to_lowercase().contains(&q)).collect();
             if found.is_empty() {
                 ui.set_height(360.0);
-                muted(ui, "Ningún programa del menú Inicio se llama así. Si está abierto, usa \"Usar lo que tengo abierto\".");
+                muted(ui, t!("Ningún programa del menú Inicio se llama así. Si está abierto, usa \"Usar lo que tengo abierto\"."));
                 return;
             }
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -638,8 +677,8 @@ impl App {
             });
         });
         if let Some(t) = chosen {
-            self.engine.send(Cmd::AddApp(t));
-            self.desk.selected = Some(s.config.setup.next_id());
+            self.engine.send(Cmd::AddApp(l.id, t));
+            self.desk.selected = Some(l.next_id());
             self.desk.picker = false;
         }
         if r.should_close() {
@@ -647,23 +686,23 @@ impl App {
         }
     }
 
-    fn replace_dialog(&mut self, ui: &mut Ui) {
+    fn replace_dialog(&mut self, ui: &mut Ui, l: &Layout) {
         if !self.desk.confirm_replace {
             return;
         }
         let r = Modal::new(Id::unique("reemplazar")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
             ui.set_width(430.0);
             ui.spacing_mut().item_spacing.y = 12.0;
-            heading(ui, "¿Reemplazar tu acomodo?", 26.0, INK);
-            text(ui, "Se quitan los programas de tu lista y se ponen los que tienes abiertos, con su lugar y tamaño actuales.", W::Regular, 15.0, BODY);
+            heading(ui, t!("¿Reemplazar este acomodo?"), 26.0, INK);
+            text(ui, t!("Se quitan los programas de tu lista y se ponen los que tienes abiertos, con su lugar y tamaño actuales."), W::Regular, 15.0, BODY);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if primary(ui, "Reemplazar").clicked() {
-                    self.engine.send(Cmd::Capture);
+                if primary(ui, t!("Reemplazar")).clicked() {
+                    self.engine.send(Cmd::Capture(l.id));
                     self.desk.selected = None;
                     self.desk.confirm_replace = false;
                 }
-                if secondary(ui, "Cancelar").clicked() {
+                if secondary(ui, t!("Cancelar")).clicked() {
                     self.desk.confirm_replace = false;
                 }
             });
@@ -673,28 +712,247 @@ impl App {
         }
     }
 
-    fn clear_dialog(&mut self, ui: &mut Ui, s: &Snapshot) {
+    fn clear_dialog(&mut self, ui: &mut Ui, l: &Layout, active: bool) {
         if !self.desk.confirm_clear {
             return;
         }
         let r = Modal::new(Id::unique("eliminar todos")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
             ui.set_width(430.0);
             ui.spacing_mut().item_spacing.y = 12.0;
-            heading(ui, "¿Eliminar todos?", 26.0, INK);
-            text(ui, "Se vacía tu acomodo y nada se abrirá al iniciar. Los programas siguen instalados en tu PC.", W::Regular, 15.0, BODY);
+            heading(ui, t!("¿Eliminar todos?"), 26.0, INK);
+            let help = if active { t!("Se vacía tu acomodo y nada se abrirá al iniciar. Los programas siguen instalados en tu PC.") } else { t!("Se vacía este acomodo. Los programas siguen instalados en tu PC.") };
+            text(ui, help, W::Regular, 15.0, BODY);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if danger(ui, "Sí, eliminar todos").clicked() {
-                    self.remove_all(s);
+                if danger(ui, t!("Sí, eliminar todos")).clicked() {
+                    self.remove_all(l);
                     self.desk.confirm_clear = false;
                 }
-                if secondary(ui, "Cancelar").clicked() {
+                if secondary(ui, t!("Cancelar")).clicked() {
                     self.desk.confirm_clear = false;
                 }
             });
         });
         if r.should_close() {
             self.desk.confirm_clear = false;
+        }
+    }
+
+    /// Los acomodos guardados, uno junto al otro, y dónde crear otro mientras quepa.
+    fn layout_cards(&mut self, ui: &mut Ui, s: &Snapshot, seen: &Layout) {
+        const GAP: f32 = 12.0;
+        let all = &s.config.setup;
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
+        let wide = (row.width() - GAP * (LAYOUTS - 1) as f32) / LAYOUTS as f32;
+        let at = |i: usize| Rect::from_min_size(row.min + vec2((wide + GAP) * i as f32, 0.0), vec2(wide, row.height()));
+        for (i, l) in all.layouts().into_iter().enumerate() {
+            self.layout_card(ui, s, l, at(i), l.id == seen.id);
+        }
+        if all.full() {
+            return;
+        }
+        let label = t!("Nuevo acomodo");
+        let rect = at(all.others.len() + 1);
+        let r = ui.interact(rect, Id::unique("nuevo acomodo"), Sense::click());
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+        let p = ui.painter();
+        p.rect(rect, 12, if r.hovered() { SURFACE } else { BG }, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        let g = line(p, label, font(W::Medium, 15.0), INK, 0.0, wide - 60.0);
+        let from = rect.center() - vec2(g.size().x + 22.0, 0.0) / 2.0;
+        for d in [vec2(5.5, 0.0), vec2(0.0, 5.5)] {
+            p.line_segment([from + vec2(6.0, 0.0) - d, from + vec2(6.0, 0.0) + d], Stroke::new(1.6, INK));
+        }
+        put(p, from + vec2(22.0, -g.size().y / 2.0), g);
+        focus_ring(ui, &r, rect, 12);
+        if r.on_hover_text(t!("Puedes tener hasta {0}, con uno activo", LAYOUTS)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            self.desk.naming = Some(Naming { of: None, text: String::new(), origin: Origin::default() });
+        }
+    }
+
+    /// Un acomodo: al tocarlo se ve y se edita; su botón lo activa.
+    fn layout_card(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, rect: Rect, seen: bool) {
+        let all = &s.config.setup;
+        let (name, active) = (all.name(l), l.id == all.active.id);
+        let r = ui.interact(rect, Id::unique(("acomodo", l.id)), Sense::click());
+        r.widget_info(|| WidgetInfo::selected(Role::Button, true, seen, &name));
+        let p = ui.painter();
+        p.rect(rect, 12, if r.hovered() && !seen { SURFACE } else { BG }, Stroke::new(if seen { 2.0 } else { 1.0 }, if seen { ACCENT } else { LINE }), StrokeKind::Inside);
+        let x = rect.left() + 16.0;
+        let tools = rect.right() - 12.0 - TOOL.x * 2.0 - 6.0;
+        let g = line(p, &name, font(W::Semi, 15.5), INK, -0.3, tools - x - 8.0);
+        let cut = g.elided;
+        put(p, pos2(x, rect.top() + 27.0 - g.size().y / 2.0), g);
+        let count = match l.apps.len() {
+            0 => t!("Sin programas").to_string(),
+            1 => t!("1 programa").to_string(),
+            n => t!("{0} programas", n),
+        };
+        let low = rect.bottom() - 25.0;
+        let g = line(p, &count, font(W::Regular, 14.0), MUTED, 0.0, rect.width() / 2.0);
+        put(p, pos2(x, low - g.size().y / 2.0), g);
+        focus_ring(ui, &r, rect, 12);
+        if cut { r.clone().on_hover_text(&name) } else { r.clone() }.on_hover_cursor(CursorIcon::PointingHand);
+        if r.clicked() && !seen {
+            self.desk.see(l.id);
+        }
+
+        let top = rect.top() + 26.0;
+        let pen = Rect::from_center_size(pos2(tools + TOOL.x / 2.0, top), TOOL);
+        if pencil(ui, pen, Id::unique(("renombrar", l.id)), &t!("Cambiar el nombre de {0}", name), t!("Cambiar nombre")) {
+            self.desk.naming = Some(Naming { of: Some(l.id), text: name.clone(), origin: Origin::default() });
+        }
+        let bin = pen.translate(vec2(TOOL.x + 6.0, 0.0));
+        let busy = s.arriving(l.id);
+        let tip = if active { t!("Es el activo. Activa otro antes de eliminarlo.") } else if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar acomodo") };
+        if trash(ui, bin, Id::unique(("eliminar acomodo", l.id)), !active && !busy, &t!("Eliminar {0}", name), tip) {
+            self.desk.confirm_delete = Some(l.id);
+        }
+
+        let right = pos2(rect.right() - 12.0, low);
+        if active {
+            let p = ui.painter();
+            let g = line(p, t!("Activo"), font(W::Medium, 14.0), ACCENT, 0.0, rect.width() / 2.0);
+            let from = right - vec2(g.size().x, g.size().y / 2.0);
+            p.circle_filled(pos2(from.x - 10.0, low), 4.0, ACCENT);
+            put(p, from, g);
+        } else {
+            let busy = s.running || s.switching.is_some();
+            let off = if l.apps.is_empty() { Some(t!("Agrégale un programa primero")) } else if busy { Some(t!("Espera a que termine el cambio de ahora")) } else { None };
+            if mini(ui, right, Id::unique(("activar", l.id)), t!("Activar"), off) {
+                self.engine.send(Cmd::Activate(l.id));
+                self.desk.see(l.id);
+            }
+        }
+    }
+
+    fn naming_dialog(&mut self, ui: &mut Ui, s: &Snapshot, seen: &Layout) {
+        let Some(mut n) = self.desk.naming.take() else { return };
+        let all = &s.config.setup;
+        let standard = t!("Acomodo {0}", all.next_layout() + 1);
+        let mut close = false;
+        let r = Modal::new(Id::unique("nombre del acomodo")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
+            ui.set_width(430.0);
+            ui.spacing_mut().item_spacing.y = 12.0;
+            heading(ui, if n.of.is_some() { t!("Cambiar nombre") } else { t!("Nuevo acomodo") }, 26.0, INK);
+            let box_at = ui.painter().add(Shape::Noop);
+            let hint = if n.of.is_some() { "" } else { &standard };
+            let e = ui.add(TextEdit::singleline(&mut n.text).hint_text(hint).char_limit(LAYOUT_NAME).desired_width(f32::INFINITY).margin(vec2(12.0, 8.0)));
+            ui.painter().set(box_at, Shape::rect_stroke(e.rect, 8, Stroke::new(1.0, if e.has_focus() { ACCENT } else { LINE }), StrokeKind::Outside));
+            if ui.memory(|m| m.focused().is_none()) && !e.lost_focus() {
+                e.request_focus();
+                // Con el nombre seleccionado: escribir lo reemplaza.
+                let mut state = eframe::egui::text_edit::TextEditState::load(ui.ctx(), e.id).unwrap_or_default();
+                let all = eframe::egui::text::CCursorRange::two(eframe::egui::text::CCursor::new(0), eframe::egui::text::CCursor::new(n.text.chars().count()));
+                state.cursor.set_char_range(Some(all));
+                state.store(ui.ctx(), e.id);
+            }
+            if n.of.is_none() {
+                ui.add_space(4.0);
+                text(ui, t!("Empieza con"), W::Medium, 15.0, INK);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let copy = Origin::Copy(seen.id);
+                if choice(ui, t!("Nada, lo armo yo"), n.origin == Origin::Empty, true) {
+                    n.origin = Origin::Empty;
+                }
+                if choice(ui, &t!("Una copia de {0}", all.name(seen)), n.origin == copy, true) {
+                    n.origin = copy;
+                }
+                if choice(ui, t!("Lo que tengo abierto ahora"), n.origin == Origin::Open, s.installed.is_some()) {
+                    n.origin = Origin::Open;
+                }
+                ui.spacing_mut().item_spacing.y = 12.0;
+            }
+            ui.add_space(8.0);
+            let name = n.text.trim().to_string();
+            let ready = n.of.is_none() || !name.is_empty();
+            let enter = e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            ui.horizontal(|ui| {
+                let label = if n.of.is_some() { t!("Guardar") } else { t!("Crear") };
+                let hit = if ready { primary(ui, label).clicked() } else { ui.add_enabled_ui(false, |ui| secondary(ui, label)).inner.clicked() };
+                if ready && (hit || enter) {
+                    close = true;
+                    match n.of {
+                        Some(id) => self.engine.edit(move |c| {
+                            if let Some(l) = c.setup.layout_mut(id) {
+                                l.name = name;
+                            }
+                        }),
+                        None => {
+                            self.engine.send(Cmd::NewLayout(name, n.origin));
+                            self.desk.see(all.next_layout());
+                        }
+                    }
+                }
+                close |= secondary(ui, t!("Cancelar")).clicked();
+            });
+        });
+        if !close && !r.should_close() {
+            self.desk.naming = Some(n);
+        }
+    }
+
+    fn delete_dialog(&mut self, ui: &mut Ui, s: &Snapshot) {
+        let all = &s.config.setup;
+        let Some(l) = self.desk.confirm_delete.and_then(|id| all.others.iter().find(|l| l.id == id)) else {
+            self.desk.confirm_delete = None;
+            return;
+        };
+        let r = Modal::new(Id::unique("eliminar acomodo")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
+            ui.set_width(430.0);
+            ui.spacing_mut().item_spacing.y = 12.0;
+            heading(ui, &t!("¿Eliminar {0}?", all.name(l)), 26.0, INK);
+            text(ui, t!("Se borra el acomodo con los lugares de sus programas, y no se puede recuperar. Los programas siguen instalados en tu PC."), W::Regular, 15.0, BODY);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if danger(ui, t!("Sí, eliminar")).clicked() {
+                    let id = l.id;
+                    self.engine.edit(move |c| c.setup.remove(id));
+                    self.desk.confirm_delete = None;
+                    if self.desk.view == Some(id) {
+                        self.desk.see(all.active.id);
+                    }
+                }
+                if secondary(ui, t!("Cancelar")).clicked() {
+                    self.desk.confirm_delete = None;
+                }
+            });
+        });
+        if r.should_close() {
+            self.desk.confirm_delete = None;
+        }
+    }
+
+    /// Al activar un acomodo con otras ventanas abiertas: cerrarlas o dejarlas.
+    fn switch_dialog(&mut self, ui: &mut Ui, s: &Snapshot) {
+        const SHOWN: usize = 8;
+        let Some(Switching::Ask { to, open }) = &s.switching else { return };
+        let name = s.config.setup.layout(*to).map(|l| s.config.setup.name(l)).unwrap_or_default();
+        let r = Modal::new(Id::unique("cambiar de acomodo")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
+            ui.set_width(520.0);
+            ui.spacing_mut().item_spacing.y = 12.0;
+            heading(ui, t!("¿Cierro lo que tienes abierto?"), 26.0, INK);
+            text(ui, t!("Vas a activar {0}. Esto está abierto y no es parte de ese acomodo:", name), W::Regular, 15.0, BODY);
+            let mut names = open.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
+            if open.len() > SHOWN {
+                names = t!("{0} y {1} más", names, open.len() - SHOWN);
+            }
+            text(ui, names, W::Semi, 15.0, INK);
+            text(ui, t!("Si lo cierras y algo está sin guardar, su programa te pregunta antes. Los que no preguntan, como una terminal, se detienen."), W::Regular, 15.0, BODY);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if primary(ui, t!("Cerrar lo abierto")).clicked() {
+                    self.engine.send(Cmd::Switch(Some(true)));
+                }
+                if secondary(ui, t!("Dejarlo abierto")).clicked() {
+                    self.engine.send(Cmd::Switch(Some(false)));
+                }
+                if secondary(ui, t!("Cancelar")).clicked() {
+                    self.engine.send(Cmd::Switch(None));
+                }
+            });
+        });
+        if r.should_close() {
+            self.engine.send(Cmd::Switch(None));
         }
     }
 }

@@ -14,7 +14,7 @@ impl App {
         let keys = s.config.list(l).clone();
         if keys.is_empty() {
             ui.add_space(16.0);
-            muted(ui, "Todavía no hay accesorios de este tipo. Conecta uno y aparecerá aquí.");
+            muted(ui, t!("Todavía no hay accesorios de este tipo. Conecta uno y aparecerá aquí."));
             return;
         }
         ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0, LINE));
@@ -69,11 +69,11 @@ impl App {
         let arrows = pos2(rect.left() + 36.0, rect.top());
         let name = saved.title();
         if total > 1 {
-            if arrow(ui, Rect::from_min_size(arrows, half), id.with("subir"), true, i > 0, &format!("Subir {name}"), &format!("Subir al lugar {i}")) {
+            if arrow(ui, Rect::from_min_size(arrows, half), id.with("subir"), true, i > 0, &t!("Subir {0}", name), &t!("Subir al lugar {0}", i)) {
                 self.engine.edit(shift(l, key.to_string(), -1));
             }
             let below = arrows + vec2(0.0, half.y);
-            if arrow(ui, Rect::from_min_size(below, half), id.with("bajar"), false, i + 1 < total, &format!("Bajar {name}"), &format!("Bajar al lugar {}", i + 2)) {
+            if arrow(ui, Rect::from_min_size(below, half), id.with("bajar"), false, i + 1 < total, &t!("Bajar {0}", name), &t!("Bajar al lugar {0}", i + 2)) {
                 self.engine.edit(shift(l, key.to_string(), 1));
             }
         }
@@ -110,11 +110,11 @@ impl App {
         p.galley(pos2(mid, c - g_sub.size().y / 2.0), g_sub, MUTED);
 
         let (state, color) = match (in_use, live.is_some(), l) {
-            (_, true, List::Input) if s.config.mic_block && s.mics_silent => ("Bloqueado", ACCENT),
-            (true, _, List::Display) => ("Principal", ACCENT),
-            (true, ..) => ("En uso", ACCENT),
-            (_, true, _) => ("Conectado", INK),
-            _ => ("Sin conectar", MUTED),
+            (_, true, List::Input) if s.config.mic_block && s.mics_silent => (t!("Bloqueado"), ACCENT),
+            (true, _, List::Display) => (t!("Principal"), ACCENT),
+            (true, ..) => (t!("En uso"), ACCENT),
+            (_, true, _) => (t!("Conectado"), INK),
+            _ => (t!("Sin conectar"), MUTED),
         };
         let extra = facts(saved, live);
         let y = if extra.is_empty() { c } else { c - 8.0 };
@@ -173,7 +173,7 @@ impl App {
         const SHOWN: f64 = 2.5;
         let now = ui.input(|i| i.time);
         if changed {
-            let hit = primary(ui, "Guardar").clicked();
+            let hit = primary(ui, t!("Guardar")).clicked();
             if hit {
                 self.done = Some((id.into(), now));
             }
@@ -183,7 +183,7 @@ impl App {
             saved_mark(ui);
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
         } else {
-            ui.add_enabled_ui(false, |ui| secondary(ui, "Guardar"));
+            ui.add_enabled_ui(false, |ui| secondary(ui, t!("Guardar")));
         }
         false
     }
@@ -195,12 +195,12 @@ impl App {
 
         match l {
             List::Output | List::Input => {
-                let what = if l == List::Output { "Volumen al conectar" } else { "Nivel al conectar" };
+                let what = if l == List::Output { t!("Volumen al conectar") } else { t!("Nivel al conectar") };
                 let id = format!("vol:{key}");
                 let shown = self.draft.as_ref().filter(|d| d.0 == id).map(|d| d.1).or(saved.volume.map(u32::from));
                 setting(ui, what, |ui| match shown {
                     _ if saved.fixed_volume => {
-                        muted(ui, "Se ajusta en el dispositivo. Windows no puede cambiarlo.");
+                        muted(ui, t!("Se ajusta en el dispositivo. Windows no puede cambiarlo."));
                     }
                     Some(mut v) => {
                         if let Some(new) = self.slider(ui, &id, v, 0..=100, " %") {
@@ -215,7 +215,7 @@ impl App {
                                 self.engine.send(Cmd::ApplyVolume(owned.clone()));
                             }
                         }
-                        if secondary(ui, if saved.volume.is_some() { "Quitar" } else { "Cancelar" }).clicked() {
+                        if secondary(ui, if saved.volume.is_some() { t!("Quitar") } else { t!("Cancelar") }).clicked() {
                             self.draft = None;
                             if saved.volume.is_some() {
                                 let k = owned.clone();
@@ -224,35 +224,35 @@ impl App {
                         }
                     }
                     None => {
-                        if secondary(ui, if l == List::Output { "Fijar un volumen" } else { "Fijar un nivel" }).clicked() {
+                        if secondary(ui, if l == List::Output { t!("Fijar un volumen") } else { t!("Fijar un nivel") }).clicked() {
                             self.draft = Some((id, 40));
                         }
                     }
                 });
             }
             List::Mouse => {
-                setting(ui, "Perfil", |ui| match saved.mouse {
+                setting(ui, t!("Perfil"), |ui| match saved.mouse {
                     None => {
-                        if secondary(ui, "Crear con los ajustes actuales").clicked() {
+                        if secondary(ui, t!("Crear con los ajustes actuales")).clicked() {
                             let (k, m) = (owned.clone(), s.mouse);
                             self.engine.edit(move |c| set(c, &k, |d| d.mouse = Some(m)));
                         }
                     }
                     Some(_) => {
-                        if secondary(ui, "Quitar perfil").clicked() {
+                        if secondary(ui, t!("Quitar perfil")).clicked() {
                             let k = owned.clone();
                             self.engine.edit(move |c| set(c, &k, |d| d.mouse = None));
                         }
                     }
                 });
                 if let Some(m) = saved.mouse {
-                    explained(ui, "Velocidad del puntero", "Qué tan rápido se mueve la flecha en la pantalla cuando mueves el mouse.\n\nMás alto: cruzas la pantalla con menos movimiento.\nMás bajo: tienes más precisión.\n\nLo normal en Windows es 10.", |ui| {
-                        if let Some(v) = self.slider(ui, &format!("vel:{key}"), m.speed, 1..=20, " de 20") {
+                    explained(ui, t!("Velocidad del puntero"), t!("Qué tan rápido se mueve la flecha en la pantalla cuando mueves el mouse.\n\nMás alto: cruzas la pantalla con menos movimiento.\nMás bajo: tienes más precisión.\n\nLo normal en Windows es 10."), |ui| {
+                        if let Some(v) = self.slider(ui, &format!("vel:{key}"), m.speed, 1..=20, t!(" de 20")) {
                             let k = owned.clone();
                             self.engine.edit(move |c| set(c, &k, |d| d.mouse = Some(MouseProfile { speed: v, ..m })));
                         }
                     });
-                    explained(ui, "Líneas por giro", "Cuántas líneas avanza una página con cada paso de la rueda del mouse.\n\nMás alto: avanzas más rápido en páginas largas.\nMás bajo: te mueves con más precisión.\n\nLo normal en Windows es 3. Algunos programas y juegos usan su propia velocidad.", |ui| {
+                    explained(ui, t!("Líneas por giro"), t!("Cuántas líneas avanza una página con cada paso de la rueda del mouse.\n\nMás alto: avanzas más rápido en páginas largas.\nMás bajo: te mueves con más precisión.\n\nLo normal en Windows es 3. Algunos programas y juegos usan su propia velocidad."), |ui| {
                         if let Some(v) = self.slider(ui, &format!("rueda:{key}"), m.scroll.min(20), 1..=20, "") {
                             let k = owned.clone();
                             self.engine.edit(move |c| set(c, &k, |d| d.mouse = Some(MouseProfile { scroll: v, ..m })));
@@ -261,11 +261,11 @@ impl App {
                 }
             }
             List::Keyboard => {
-                setting(ui, "Idioma y distribución", |ui| {
-                    let now = saved.layout.and_then(|h| s.layouts.iter().find(|x| x.0 == h)).map_or("No cambiar", |x| x.1.as_str());
+                setting(ui, t!("Idioma y distribución"), |ui| {
+                    let now = saved.layout.and_then(|h| s.layouts.iter().find(|x| x.0 == h)).map_or(t!("No cambiar"), |x| x.1.as_str());
                     let mut pick = saved.layout;
                     ComboBox::from_id_salt("dist").selected_text(now).width(340.0).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut pick, None, "No cambiar");
+                        ui.selectable_value(&mut pick, None, t!("No cambiar"));
                         for (h, name) in &s.layouts {
                             ui.selectable_value(&mut pick, Some(*h), name);
                         }
@@ -280,26 +280,26 @@ impl App {
         }
 
         if live.is_some() && l == List::Output {
-            setting(ui, "Sonido", |ui| {
+            setting(ui, t!("Sonido"), |ui| {
                 let busy = s.sound.as_ref().is_some_and(|(_, t)| *t == SoundTest::Playing);
                 let mine = s.sound.as_ref().filter(|(k, _)| k == key).map(|(_, t)| *t);
-                let label = if mine == Some(SoundTest::Playing) { "Sonando…" } else { "Probar sonido" };
+                let label = if mine == Some(SoundTest::Playing) { t!("Sonando…") } else { t!("Probar sonido") };
                 if ui.add_enabled_ui(!busy, |ui| secondary(ui, label)).inner.clicked() {
                     self.engine.send(Cmd::TestSound(owned.clone()));
                 }
                 muted(
                     ui,
                     match mine {
-                        Some(SoundTest::Silent) if saved.fixed_volume => "Windows lo tiene en silencio.",
-                        Some(SoundTest::Silent) => "Está en silencio. Guarda un volumen para oírlo.",
-                        Some(SoundTest::Failed) => "Windows no pudo reproducirlo aquí.",
-                        _ => "Izquierda, derecha y ambos lados.",
+                        Some(SoundTest::Silent) if saved.fixed_volume => t!("Windows lo tiene en silencio."),
+                        Some(SoundTest::Silent) => t!("Está en silencio. Guarda un volumen para oírlo."),
+                        Some(SoundTest::Failed) => t!("Windows no pudo reproducirlo aquí."),
+                        _ => t!("Izquierda, derecha y ambos lados."),
                     },
                 );
             });
         }
 
-        setting(ui, "Nombre", |ui| {
+        setting(ui, t!("Nombre"), |ui| {
             let r = ui.add(TextEdit::singleline(&mut self.alias).hint_text(&saved.name).desired_width(240.0).margin(vec2(12.0, 5.0)).char_limit(60));
             let new = self.alias.trim().to_string();
             let changed = !new.is_empty() && new != saved.title();
@@ -312,7 +312,7 @@ impl App {
                 // Con el nombre de fábrica no hay nada personalizado que recordar.
                 to = Some((new != saved.name).then_some(new));
             }
-            if saved.alias.is_some() && secondary(ui, "Quitar").on_hover_text(format!("Vuelve a llamarse {}", saved.name)).clicked() {
+            if saved.alias.is_some() && secondary(ui, t!("Quitar")).on_hover_text(t!("Vuelve a llamarse {0}", saved.name)).clicked() {
                 to = Some(None);
             }
             if let Some(a) = to {
@@ -323,29 +323,29 @@ impl App {
         });
 
         if let Some(d) = live.and_then(|d| d.driver.as_ref()) {
-            setting(ui, "Driver", |ui| {
+            setting(ui, t!("Driver"), |ui| {
                 muted(ui, format!("{}, {}, {}", d.version, d.provider, d.date));
             });
         }
 
         // Cada acción lleva su etiqueta, igual que los demás ajustes.
         if live.is_some() && !in_use && matches!(l, List::Output | List::Input | List::Display) {
-            setting(ui, "Por esta vez", |ui| {
-                let label = if l == List::Display { "Hacer principal ahora" } else { "Usar ahora" };
-                if secondary(ui, label).on_hover_text("No cambia el orden de prioridad").clicked() {
+            setting(ui, t!("Por esta vez"), |ui| {
+                let label = if l == List::Display { t!("Hacer principal ahora") } else { t!("Usar ahora") };
+                if secondary(ui, label).on_hover_text(t!("No cambia el orden de prioridad")).clicked() {
                     self.engine.send(Cmd::UseNow(owned.clone()));
                 }
             });
         }
         if live.is_some() && matches!(l, List::Mouse | List::Keyboard) && !s.config.trusted.contains(key) {
-            setting(ui, "Sin reconocer", |ui| {
-                if primary(ui, "Revisar en Monitoreo").clicked() {
+            setting(ui, t!("Sin reconocer"), |ui| {
+                if primary(ui, t!("Revisar en Monitoreo")).clicked() {
                     self.go(Page::Watch);
                 }
             });
         }
         if live.is_none() {
-            setting(ui, "Ya no lo uso", |ui| {
+            setting(ui, t!("Ya no lo uso"), |ui| {
                 self.forget_button(ui, key);
             });
         }
@@ -354,7 +354,7 @@ impl App {
 
 impl App {
     pub(super) fn forget_button(&mut self, ui: &mut Ui, key: &str) {
-        if secondary(ui, "Desconectar del OS").clicked() {
+        if secondary(ui, t!("Desconectar del OS")).clicked() {
             self.confirm_forget = Some(key.to_string());
         }
     }
@@ -370,15 +370,15 @@ impl App {
         let r = Modal::new(Id::unique("olvidar")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
             ui.set_width(470.0);
             ui.spacing_mut().item_spacing.y = 12.0;
-            heading(ui, "¿Desconectarlo del OS?", 26.0, INK);
+            heading(ui, t!("¿Desconectarlo del OS?"), 26.0, INK);
             text(ui, saved.full_title(), W::Semi, 16.0, INK);
             let yes = if logic::bt_address(&key).is_some() {
-                text(ui, "Windows borra su emparejamiento Bluetooth, incluido su micrófono si tiene, y sale de esta lista con sus ajustes. Para usarlo otra vez tendrás que emparejarlo.", W::Regular, 15.0, BODY);
-                "Sí, desconectar"
+                text(ui, t!("Windows borra su emparejamiento Bluetooth, incluido su micrófono si tiene, y sale de esta lista con sus ajustes. Para usarlo otra vez tendrás que emparejarlo."), W::Regular, 15.0, BODY);
+                t!("Sí, desconectar")
             } else {
-                text(ui, "Windows solo deja quitarlo con permiso de administrador, y esta app funciona sin él. Lo quito de esta lista, con sus ajustes, y te abro el Administrador de dispositivos.", W::Regular, 15.0, BODY);
-                text(ui, "Ahí, en el menú Ver, elige Mostrar dispositivos ocultos. Luego haz clic derecho en el accesorio y elige Desinstalar el dispositivo.", W::Regular, 15.0, BODY);
-                "Quitar y abrir"
+                text(ui, t!("Windows solo deja quitarlo con permiso de administrador, y esta app funciona sin él. Lo quito de esta lista, con sus ajustes, y te abro el Administrador de dispositivos."), W::Regular, 15.0, BODY);
+                text(ui, t!("Ahí, en el menú Ver, elige Mostrar dispositivos ocultos. Luego haz clic derecho en el accesorio y elige Desinstalar el dispositivo."), W::Regular, 15.0, BODY);
+                t!("Quitar y abrir")
             };
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -387,7 +387,7 @@ impl App {
                     self.open = None;
                     self.engine.send(Cmd::ForgetInWindows(key.clone()));
                 }
-                if secondary(ui, "Cancelar").clicked() {
+                if secondary(ui, t!("Cancelar")).clicked() {
                     self.confirm_forget = None;
                 }
             });
@@ -437,7 +437,7 @@ pub(super) fn kind_and_conn(s: &Saved) -> String {
 }
 
 pub(super) fn last_seen(s: &Saved) -> Option<String> {
-    s.seen.map(|t| format!("Última vez: {}", local_day(t)))
+    s.seen.map(|t| t!("Última vez: {0}", local_day(t)))
 }
 
 fn facts(saved: &Saved, live: Option<&Device>) -> String {
@@ -446,16 +446,16 @@ fn facts(saved: &Saved, live: Option<&Device>) -> String {
         out.extend(last_seen(saved));
     }
     if let Some(b) = live.and_then(|d| d.battery) {
-        out.push(format!("Batería {b} %"));
+        out.push(t!("Batería {0} %", b));
     }
     if let Some(v) = saved.start_volume() {
-        out.push(format!("Inicia al {v} %"));
+        out.push(t!("Inicia al {0} %", v));
     }
     if let Some(m) = saved.mouse {
-        out.push(format!("Velocidad {}, rueda {}", m.speed, m.scroll));
+        out.push(t!("Velocidad {0}, rueda {1}", m.speed, m.scroll));
     }
     if saved.layout.is_some() {
-        out.push("Con distribución propia".into());
+        out.push(t!("Con distribución propia").into());
     }
     out.join(", ")
 }

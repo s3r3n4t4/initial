@@ -248,7 +248,7 @@ pub fn physical_name(phys: &Node) -> String {
     let bt = id.to_ascii_uppercase().starts_with("BTH");
     let name = if bt { phys.name() } else { bus.unwrap_or_else(|| phys.name()) };
     if name.eq_ignore_ascii_case("USB Receiver") {
-        return format!("Receptor {}", logic::vendor(&id).unwrap_or("inalámbrico"));
+        return t!("Receptor {0}", logic::vendor(&id).unwrap_or(t!("inalámbrico")));
     }
     match logic::vendor(&id) {
         Some(v) if !bt && !name.to_lowercase().contains(&v.to_lowercase()) => format!("{v} {name}"),
@@ -259,7 +259,7 @@ pub fn physical_name(phys: &Node) -> String {
 /// Nombres de Windows que no dicen de qué accesorio se trata.
 fn generic(name: &str) -> bool {
     let n = name.to_lowercase();
-    n.is_empty() || n.split(|c: char| !c.is_alphanumeric()).any(|w| w == "hid") || ["usb composite", "usb input", "compuesto usb", "entrada usb", "bluetooth le"].iter().any(|g| n.contains(g))
+    n.is_empty() || n.split(|c: char| !c.is_alphanumeric()).any(|w| w == "hid") || ["usb composite", "usb input", "compuesto usb", "entrada usb", "composto usb", "usb-verbundgerät", "usb-eingabegerät", "entrée usb", "usb 输入设备", "bluetooth le"].iter().any(|g| n.contains(g))
 }
 
 fn group(class: &str, kind: Kind, tag: &str, bt: &BtMap, past: bool) -> Vec<Past> {

@@ -3,6 +3,7 @@ use super::parts::*;
 use super::theme::*;
 use super::{App, band};
 use crate::engine::{Cmd, Search, Snapshot};
+use crate::lang::{self, Lang};
 use crate::makers::{self, Maker};
 use crate::model::*;
 use crate::win::{local_time, shell};
@@ -47,7 +48,7 @@ pub(super) fn rule(ui: &mut Ui) {
 fn receiver_note(ui: &mut Ui, s: &Snapshot, kind: Kind) {
     if s.devices.iter().any(|d| d.kind == kind && d.conn == Conn::Wireless24) {
         ui.add_space(14.0);
-        text(ui, "Un receptor inalámbrico puede aparecer en Mouse y en Teclado aunque solo tenga uno de los dos. Ponle nombre para distinguirlo.", W::Regular, 14.0, MUTED);
+        text(ui, t!("Un receptor inalámbrico puede aparecer en Mouse y en Teclado aunque solo tenga uno de los dos. Ponle nombre para distinguirlo."), W::Regular, 14.0, MUTED);
     }
 }
 
@@ -59,22 +60,22 @@ pub(super) fn other_updates(s: &Snapshot) -> Vec<&DriverUpdate> {
 impl App {
     fn state_note(&self, ui: &mut Ui, s: &Snapshot, i: usize, l: List) {
         if !s.config.auto {
-            text(ui, "La prioridad automática está en pausa. Nada cambiará solo.", W::Regular, 17.0, BODY);
+            text(ui, t!("La prioridad automática está en pausa. Nada cambiará solo."), W::Regular, 17.0, BODY);
         } else if s.manual[i] {
-            text(ui, "Lo elegiste a mano. Se respeta hasta que lo desconectes o conectes uno que vaya primero en tu lista.", W::Regular, 17.0, BODY);
-            if primary(ui, "Volver a la prioridad").clicked()
+            text(ui, t!("Lo elegiste a mano. Se respeta hasta que lo desconectes o conectes uno que vaya primero en tu lista."), W::Regular, 17.0, BODY);
+            if primary(ui, t!("Volver a la prioridad")).clicked()
                 && let Some(k) = s.config.list(l).iter().find(|k| s.device(k).is_some())
             {
                 self.engine.send(Cmd::UseNow(k.clone()));
             }
         } else {
-            text(ui, "Se usa el primero de la lista que esté conectado. Arrastra o usa las flechas para cambiar el orden.", W::Regular, 17.0, BODY);
+            text(ui, t!("Se usa el primero de la lista que esté conectado. Arrastra o usa las flechas para cambiar el orden."), W::Regular, 17.0, BODY);
         }
     }
 
     pub(super) fn output(&mut self, ui: &mut Ui, s: &Snapshot) {
-        let out = s.current[0].as_ref().map_or("nada conectado".into(), |k| s.config.title(k));
-        hero(ui, "Escuchas por", &format!("{out}."), |ui| self.state_note(ui, s, 0, List::Output));
+        let out = s.current[0].as_ref().map_or(t!("nada conectado").into(), |k| s.config.title(k));
+        hero(ui, t!("Escuchas por"), &t!("{0}.", out), |ui| self.state_note(ui, s, 0, List::Output));
         band(ui, BG, 8.0, |ui| self.list(ui, s, List::Output));
     }
 
@@ -82,20 +83,20 @@ impl App {
         let blocked = s.config.mic_block;
         let mic = s.current[1].as_ref().map(|k| s.config.title(k));
         let (top, accent) = match (blocked, mic) {
-            (true, _) if s.mics_silent => ("Tus micrófonos están", "bloqueados.".to_string()),
-            (true, _) => ("El bloqueo está", "incompleto.".to_string()),
-            (_, Some(m)) => ("Hablas por", format!("{m}.")),
-            _ => ("No hay micrófono", "en uso.".to_string()),
+            (true, _) if s.mics_silent => (t!("Tus micrófonos están"), t!("bloqueados.").to_string()),
+            (true, _) => (t!("El bloqueo está"), t!("incompleto.").to_string()),
+            (_, Some(m)) => (t!("Hablas por"), t!("{0}.", m)),
+            _ => (t!("No hay micrófono"), t!("en uso.").to_string()),
         };
         hero(ui, top, &accent, |ui| {
             self.state_note(ui, s, 1, List::Input);
             // Al bloquear, el botón para quitarlo queda en la franja superior de todas las secciones.
-            if !blocked && primary(ui, "Bloquear micrófonos").clicked() {
+            if !blocked && primary(ui, t!("Bloquear micrófonos")).clicked() {
                 self.engine.edit(|c| c.mic_block = true);
             }
             if blocked && !s.autostart {
-                text(ui, "Si reinicias, siguen en silencio, pero los que conectes después no se bloquean hasta que abras Initial.", W::Regular, 15.0, BODY);
-                if secondary(ui, "Iniciar con Windows").clicked() {
+                text(ui, t!("Si reinicias, siguen en silencio, pero los que conectes después no se bloquean hasta que abras Initial."), W::Regular, 15.0, BODY);
+                if secondary(ui, t!("Iniciar con Windows")).clicked() {
                     self.engine.send(Cmd::SetAutostart(true));
                 }
             }
@@ -108,22 +109,22 @@ impl App {
         users.dedup();
         let cams: Vec<_> = s.devices.iter().filter(|d| d.kind == Kind::Webcam).collect();
         let (top, accent) = match (cams.is_empty(), users.is_empty()) {
-            (true, _) => ("No hay cámaras".to_string(), "conectadas."),
-            (_, true) => ("Nadie está usando".to_string(), "tu cámara."),
-            _ => (format!("{} usa", users.join(", ")), "tu cámara."),
+            (true, _) => (t!("No hay cámaras").to_string(), t!("conectadas.")),
+            (_, true) => (t!("Nadie está usando").to_string(), t!("tu cámara.")),
+            _ => (t!("{0} usa", users.join(", ")), t!("tu cámara.")),
         };
         hero(ui, &top, accent, |ui| {
-            text(ui, "Cada programa elige su cámara, así que aquí no hay orden de prioridad.", W::Regular, 17.0, BODY);
+            text(ui, t!("Cada programa elige su cámara, así que aquí no hay orden de prioridad."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {
             rule(ui);
             for d in cams {
-                let state = if users.is_empty() { "Conectada" } else { "Conectada, hay una en uso" };
+                let state = if users.is_empty() { t!("Conectada") } else { t!("Conectada, hay una en uso") };
                 camera_row(ui, Some(d.kind), &d.name, &format!("{}, {}", d.detail, d.conn.label()), state, !users.is_empty());
             }
             for (key, c) in s.config.devices.iter().filter(|(k, c)| c.kind == Kind::Webcam && c.conn == Conn::Usb && s.device(k).is_none()) {
                 let sub = super::rows::last_seen(c).unwrap_or_else(|| c.conn.label().into());
-                let info = Info { kind: Some(c.kind), title: c.title(), sub: &sub, state: "Sin conectar", on: false, side: 330.0 };
+                let info = Info { kind: Some(c.kind), title: c.title(), sub: &sub, state: t!("Sin conectar"), on: false, side: 330.0 };
                 let rect = info_row(ui, ROW, info);
                 row_buttons(ui, rect, 200.0, |ui| self.forget_button(ui, key));
             }
@@ -131,14 +132,14 @@ impl App {
     }
 
     pub(super) fn displays(&mut self, ui: &mut Ui, s: &Snapshot) {
-        let main = s.current[2].as_ref().map_or("sin detectar".into(), |k| s.config.title(k));
-        hero(ui, "Tu pantalla principal es", &format!("{main}."), |ui| self.state_note(ui, s, 2, List::Display));
+        let main = s.current[2].as_ref().map_or(t!("sin detectar").into(), |k| s.config.title(k));
+        hero(ui, t!("Tu pantalla principal es"), &t!("{0}.", main), |ui| self.state_note(ui, s, 2, List::Display));
         band(ui, BG, 8.0, |ui| self.list(ui, s, List::Display));
     }
 
     pub(super) fn mouse(&mut self, ui: &mut Ui, s: &Snapshot) {
-        hero(ui, "Tu puntero va a", &format!("{} de 20.", s.mouse.speed), |ui| {
-            text(ui, "Windows usa un solo ajuste para todos. La app aplica el perfil del primero de la lista que esté conectado.", W::Regular, 17.0, BODY);
+        hero(ui, t!("Tu puntero va a"), &t!("{0} de 20.", s.mouse.speed), |ui| {
+            text(ui, t!("Windows usa un solo ajuste para todos. La app aplica el perfil del primero de la lista que esté conectado."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {
             self.list(ui, s, List::Mouse);
@@ -147,9 +148,9 @@ impl App {
     }
 
     pub(super) fn keyboard(&mut self, ui: &mut Ui, s: &Snapshot) {
-        let now = s.layout.and_then(|h| s.layouts.iter().find(|x| x.0 == h)).map_or("sin detectar", |x| x.1.split(", ").next().unwrap_or(&x.1));
-        hero(ui, "Tu teclado predeterminado:", &format!("{now}."), |ui| {
-            text(ui, "Elige con qué idioma y distribución quieres escribir en cada teclado.", W::Regular, 17.0, BODY);
+        let now = s.layout.and_then(|h| s.layouts.iter().find(|x| x.0 == h)).map_or(t!("sin detectar"), |x| language(&x.1));
+        hero(ui, t!("Tu teclado predeterminado:"), &t!("{0}.", now), |ui| {
+            text(ui, t!("Elige con qué idioma y distribución quieres escribir en cada teclado."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {
             self.list(ui, s, List::Keyboard);
@@ -160,12 +161,12 @@ impl App {
     pub(super) fn watch(&mut self, ui: &mut Ui, s: &Snapshot) {
         let n = s.pending();
         let (a, b) = match n {
-            0 => ("Tus accesorios", "sin avisos pendientes.".to_string()),
-            1 => ("Hay un aviso", "por revisar.".to_string()),
-            _ => ("Hay avisos por revisar:", format!("{n}.")),
+            0 => (t!("Tus accesorios"), t!("sin avisos pendientes.").to_string()),
+            1 => (t!("Hay un aviso"), t!("por revisar.").to_string()),
+            _ => (t!("Hay avisos por revisar:"), t!("{0}.", n)),
         };
         hero(ui, a, &b, |ui| {
-            text(ui, "Complementa a Microsoft Defender. Avisa, pero no bloquea ni elimina nada.", W::Regular, 17.0, BODY);
+            text(ui, t!("Complementa a Microsoft Defender. Avisa, pero no bloquea ni elimina nada."), W::Regular, 17.0, BODY);
         });
         band(ui, BG, 8.0, |ui| {
             for e in s.events.iter().filter(|e| !e.resolved && e.kind != EventKind::ConfigTampered) {
@@ -178,15 +179,15 @@ impl App {
                 ui.push_id((e.ts, &e.title), |ui| {
                     ui.horizontal(|ui| match (&e.kind, &e.key) {
                         (EventKind::UnknownInput, Some(k)) => {
-                            if primary(ui, "Lo reconozco").clicked() {
+                            if primary(ui, t!("Lo reconozco")).clicked() {
                                 self.engine.send(Cmd::Trust(k.clone()));
                             }
-                            if secondary(ui, "Ya lo desconecté").clicked() {
+                            if secondary(ui, t!("Ya lo desconecté")).clicked() {
                                 self.engine.send(Cmd::Resolve(Box::new(e.clone())));
                             }
                         }
                         _ => {
-                            if primary(ui, "Entendido").clicked() {
+                            if primary(ui, t!("Entendido")).clicked() {
                                 self.engine.send(Cmd::Resolve(Box::new(e.clone())));
                             }
                         }
@@ -197,19 +198,19 @@ impl App {
             }
         });
         band(ui, BG, 24.0, |ui| {
-            section(ui, "Micrófono y cámara", "Quién los usa ahora y quién los usó antes, según el registro de Windows.");
+            section(ui, t!("Micrófono y cámara"), t!("Quién los usa ahora y quién los usó antes, según el registro de Windows."));
             rule(ui);
             if s.usage.is_empty() {
                 ui.add_space(16.0);
-                muted(ui, "Windows no tiene usos registrados.");
+                muted(ui, t!("Windows no tiene usos registrados."));
             }
             for u in s.usage.iter().take(8) {
                 let (kind, what) = match u.sensor {
-                    Sensor::Microphone => (Kind::Microphone, "Micrófono"),
-                    Sensor::Camera => (Kind::Webcam, "Cámara"),
+                    Sensor::Microphone => (Kind::Microphone, t!("Micrófono")),
+                    Sensor::Camera => (Kind::Webcam, t!("Cámara")),
                 };
                 let state = match u.stop {
-                    None => format!("{what} en uso"),
+                    None => t!("{0} en uso", what),
                     Some(t) => format!("{what}, {}", local_time(t)),
                 };
                 plain_row(ui, Some(kind), &u.app, &u.path, &state, u.stop.is_none());
@@ -217,19 +218,19 @@ impl App {
         });
         ui.add_space(24.0);
         band(ui, SURFACE, 48.0, |ui| {
-            section(ui, "Historial", "Se guarda solo en esta PC.");
+            section(ui, t!("Historial"), t!("Se guarda solo en esta PC."));
             rule(ui);
             let old: Vec<_> = s.events.iter().filter(|e| e.resolved).collect();
             if old.is_empty() {
                 ui.add_space(16.0);
-                muted(ui, "Aquí aparecerán los accesorios nuevos y los cambios de driver.");
+                muted(ui, t!("Aquí aparecerán los accesorios nuevos y los cambios de driver."));
             }
             for e in old.iter().take(30) {
                 plain_row(ui, None, &e.title, &e.detail, &local_time(e.ts), false);
             }
             if !old.is_empty() {
                 ui.add_space(20.0);
-                if secondary(ui, "Borrar historial").clicked() {
+                if secondary(ui, t!("Borrar historial")).clicked() {
                     self.engine.send(Cmd::ClearEvents);
                 }
             }
@@ -238,21 +239,21 @@ impl App {
 
     pub(super) fn drivers(&mut self, ui: &mut Ui, s: &Snapshot) {
         band(ui, BG, 48.0, |ui| {
-            section(ui, "Drivers", "La versión instalada y lo que Windows Update ofrece. La app no descarga ni instala nada.");
+            section(ui, t!("Drivers"), t!("La versión instalada y lo que Windows Update ofrece. La app no descarga ni instala nada."));
             ui.horizontal(|ui| {
-                if primary(ui, "Abrir Windows Update").clicked() {
+                if primary(ui, t!("Abrir Windows Update")).clicked() {
                     shell::open_update(false);
                 }
-                if s.search != Search::Running && secondary(ui, "Buscar ahora").clicked() {
+                if s.search != Search::Running && secondary(ui, t!("Buscar ahora")).clicked() {
                     self.confirm_online = true;
                 }
                 muted(
                     ui,
                     match s.search {
                         Search::Idle => String::new(),
-                        Search::Running => "Consultando a Windows…".into(),
-                        Search::Done(t) => format!("Consultado el {}", local_time(t)),
-                        Search::Failed => "Windows Update no respondió.".into(),
+                        Search::Running => t!("Consultando a Windows…").into(),
+                        Search::Done(t) => t!("Consultado el {0}", local_time(t)),
+                        Search::Failed => t!("Windows Update no respondió.").into(),
                     },
                 );
             });
@@ -274,9 +275,9 @@ impl App {
                 names.sort();
                 names.dedup();
                 let state = match (up, s.search) {
-                    (Some(_), _) => "Hay uno más reciente",
-                    (None, Search::Done(_)) => "Sin novedades",
-                    _ => "Sin consultar",
+                    (Some(_), _) => t!("Hay uno más reciente"),
+                    (None, Search::Done(_)) => t!("Sin novedades"),
+                    _ => t!("Sin consultar"),
                 };
                 let sub = match up {
                     Some(u) => offer(u),
@@ -288,17 +289,17 @@ impl App {
             }
             where_in_windows(ui, rows.iter().filter_map(|(u, _)| *u));
             ui.add_space(14.0);
-            text(ui, "\"Sin novedades\" significa que Windows no ha encontrado otra versión. El fabricante podría tener una más nueva.", W::Regular, 14.0, MUTED);
+            text(ui, t!("\"Sin novedades\" significa que Windows no ha encontrado otra versión. El fabricante podría tener una más nueva."), W::Regular, 14.0, MUTED);
             ui.add_space(4.0);
-            text(ui, "\"Sitio de…\" abre su página oficial en tu navegador. La app no le agrega datos de tu equipo. Lo integrado en la PC te lleva al fabricante de la PC.", W::Regular, 14.0, MUTED);
+            text(ui, t!("\"Sitio de…\" abre su página oficial en tu navegador. La app no le agrega datos de tu equipo. Lo integrado en la PC te lleva al fabricante de la PC."), W::Regular, 14.0, MUTED);
         });
         let others = other_updates(s);
         if !others.is_empty() {
             band(ui, SURFACE, 48.0, |ui| {
-                section(ui, "Otros drivers disponibles", "Son de partes de tu PC que no están en tu lista. Si todo te funciona bien, no necesitas instalarlos.");
+                section(ui, t!("Otros drivers disponibles"), t!("Son de partes de tu PC que no están en tu lista. Si todo te funciona bien, no necesitas instalarlos."));
                 rule(ui);
                 for u in &others {
-                    let info = Info { kind: None, title: &u.title, sub: &offer(u), state: if u.optional { "Opcional" } else { "Pendiente" }, on: false, side: 300.0 };
+                    let info = Info { kind: None, title: &u.title, sub: &offer(u), state: if u.optional { t!("Opcional") } else { t!("Pendiente") }, on: false, side: 300.0 };
                     // Sin la página del fabricante: ahí no está este paquete, solo lo da Windows.
                     driver_row(ui, info, None, Some(u));
                 }
@@ -309,15 +310,15 @@ impl App {
             let r = Modal::new(Id::unique("online")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
                 ui.set_width(430.0);
                 ui.spacing_mut().item_spacing.y = 12.0;
-                heading(ui, "¿Buscar en línea?", 26.0, INK);
-                text(ui, "Windows consultará a Microsoft y le enviará identificadores de tu hardware, igual que en sus revisiones normales. La app no envía nada por su cuenta.", W::Regular, 15.0, BODY);
+                heading(ui, t!("¿Buscar en línea?"), 26.0, INK);
+                text(ui, t!("Windows consultará a Microsoft y le enviará identificadores de tu hardware, igual que en sus revisiones normales. La app no envía nada por su cuenta."), W::Regular, 15.0, BODY);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if primary(ui, "Buscar").clicked() {
+                    if primary(ui, t!("Buscar")).clicked() {
                         self.engine.send(Cmd::SearchUpdates { online: true });
                         self.confirm_online = false;
                     }
-                    if secondary(ui, "Cancelar").clicked() {
+                    if secondary(ui, t!("Cancelar")).clicked() {
                         self.confirm_online = false;
                     }
                 });
@@ -330,44 +331,59 @@ impl App {
 
     pub(super) fn settings(&mut self, ui: &mut Ui, s: &Snapshot) {
         band(ui, BG, 48.0, |ui| {
-            section(ui, "Ajustes", "Todo se guarda en esta PC. La app no tiene cuentas ni se conecta a internet.");
+            section(ui, t!("Ajustes"), t!("Todo se guarda en esta PC. La app no tiene cuentas ni se conecta a internet."));
             rule(ui);
-            if switch(ui, "Iniciar con Windows", "Arranca oculta en la bandeja cuando entras a tu sesión. Setup lo necesita para abrir tus programas.", s.autostart) {
+            let (row, _) = setting_row(ui, t!("Idioma"), t!("Cambia los textos de Initial. Los nombres de tus programas y accesorios se quedan igual."), 220.0, Sense::hover());
+            row_buttons(ui, row, 220.0, |ui| {
+                ui.spacing_mut().interact_size.y = 34.0;
+                let mut pick = lang::now();
+                ComboBox::from_id_salt("idioma").selected_text(pick.name()).width(180.0).height(300.0).show_ui(ui, |ui| {
+                    for l in Lang::ALL {
+                        ui.selectable_value(&mut pick, l, l.name());
+                    }
+                });
+                if pick != lang::now() {
+                    // Desde ya, sin esperar al motor.
+                    lang::set(pick);
+                    self.engine.edit(move |c| c.lang = Some(pick));
+                }
+            });
+            if switch(ui, t!("Iniciar con Windows"), t!("Arranca oculta en la bandeja cuando entras a tu sesión. Setup lo necesita para abrir tus programas."), s.autostart) {
                 self.engine.send(Cmd::SetAutostart(!s.autostart));
             }
-            if switch(ui, "Usar el mismo dispositivo para llamadas", "Si lo apagas, Windows conserva aparte el dispositivo de comunicaciones.", s.config.calls) {
+            if switch(ui, t!("Usar el mismo dispositivo para llamadas"), t!("Si lo apagas, Windows conserva aparte el dispositivo de comunicaciones."), s.config.calls) {
                 self.engine.edit(|c| c.calls = !c.calls);
             }
-            if switch(ui, "Mostrar dispositivos virtuales", "Son salidas y micrófonos que crean programas como SteelSeries Sonar. No son accesorios físicos.", s.config.show_virtual) {
+            if switch(ui, t!("Mostrar dispositivos virtuales"), t!("Son salidas y micrófonos que crean programas como SteelSeries Sonar. No son accesorios físicos."), s.config.show_virtual) {
                 self.engine.edit(|c| c.show_virtual = !c.show_virtual);
             }
-            let help = "¿Un error o una idea? Escríbeme en X, a @salazarparis. Se abre en tu navegador y es público: no pongas datos personales.";
-            if action_row(ui, "Soporte", help, |ui| primary(ui, "Escribir en X")) {
+            let help = t!("¿Un error o una idea? Escríbeme en X, a @salazarparis. Se abre en tu navegador y es público: no pongas datos personales.");
+            if action_row(ui, t!("Soporte"), help, |ui| primary(ui, t!("Escribir en X"))) {
                 shell::open_support();
             }
-            if action_row(ui, "Licencias", "Initial usa trabajo de otras personas. Aquí están sus licencias.", |ui| secondary(ui, "Ver licencias")) && !shell::open_licenses() {
-                shell::error("Initial", "No se pudo escribir el archivo de licencias en la carpeta de la app.");
+            if action_row(ui, t!("Licencias"), t!("Initial usa trabajo de otras personas. Aquí están sus licencias."), |ui| secondary(ui, t!("Ver licencias"))) && !shell::open_licenses() {
+                shell::error("Initial", t!("No se pudo escribir el archivo de licencias en la carpeta de la app."));
             }
-            let title = format!("Versión {}", env!("CARGO_PKG_VERSION"));
-            let help = "Las nuevas se publican en GitHub. Descarga la más reciente y ábrela: reemplaza a esta y conserva tu configuración.";
-            if action_row(ui, &title, help, |ui| secondary(ui, "Ver versiones")) {
+            let title = t!("Versión {0}", env!("CARGO_PKG_VERSION"));
+            let help = t!("Las nuevas se publican en GitHub. Descarga la más reciente y ábrela: reemplaza a esta y conserva tu configuración.");
+            if action_row(ui, &title, help, |ui| secondary(ui, t!("Ver versiones"))) {
                 shell::open_releases();
             }
             let help = if s.config.mic_block {
-                "Tus micrófonos seguirán bloqueados: desbloquéalos antes si los vas a usar. No borra nada."
+                t!("Tus micrófonos seguirán bloqueados: desbloquéalos antes si los vas a usar. No borra nada.")
             } else {
-                "La X solo la esconde en la bandeja. Cerrada, deja de ordenar tus accesorios hasta que la abras otra vez. No borra nada."
+                t!("La X solo la esconde en la bandeja. Cerrada, deja de ordenar tus accesorios hasta que la abras otra vez. No borra nada.")
             };
-            if action_row(ui, "Cerrar por completo", help, |ui| secondary(ui, "Cerrar Initial")) {
+            if action_row(ui, t!("Cerrar por completo"), help, |ui| secondary(ui, t!("Cerrar Initial"))) {
                 shell::show_window(self.hwnd, false);
                 self.engine.quit();
             }
-            let help = "Borra el programa, su configuración y su historial de esta PC.";
-            if action_row(ui, "Desinstalar el app de mi sistema", help, |ui| danger(ui, "Desinstalar app")) {
+            let help = t!("Borra el programa, su configuración y su historial de esta PC.");
+            if action_row(ui, t!("Desinstalar el app de mi sistema"), help, |ui| danger(ui, t!("Desinstalar app"))) {
                 self.confirm_uninstall = true;
             }
             ui.add_space(28.0);
-            text(ui, "Dónde se guarda", W::Semi, 17.0, INK);
+            text(ui, t!("Dónde se guarda"), W::Semi, 17.0, INK);
             ui.add_space(4.0);
             muted(ui, shell::data_dir().display().to_string());
         });
@@ -375,17 +391,17 @@ impl App {
             let r = Modal::new(Id::unique("desinstalar")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
                 ui.set_width(470.0);
                 ui.spacing_mut().item_spacing.y = 12.0;
-                heading(ui, "¿Desinstalar la app?", 26.0, INK);
-                text(ui, "Se borran tu acomodo de programas, tus listas, perfiles e historial, y no se pueden recuperar. También se quita el inicio con Windows y se elimina este archivo:", W::Regular, 15.0, BODY);
+                heading(ui, t!("¿Desinstalar la app?"), 26.0, INK);
+                text(ui, t!("Se borran tu acomodo de programas, tus listas, perfiles e historial, y no se pueden recuperar. También se quita el inicio con Windows y se elimina este archivo:"), W::Regular, 15.0, BODY);
                 muted(ui, std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
-                text(ui, "Se quitan el bloqueo de micrófonos y los perfiles de mouse y teclado. Tus dispositivos y drivers se quedan como están.", W::Regular, 15.0, BODY);
+                text(ui, t!("Se quitan el bloqueo de micrófonos y los perfiles de mouse y teclado. Tus dispositivos y drivers se quedan como están."), W::Regular, 15.0, BODY);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if danger(ui, "Sí, desinstalar").clicked() {
+                    if danger(ui, t!("Sí, desinstalar")).clicked() {
                         self.confirm_uninstall = false;
                         self.uninstall();
                     }
-                    if secondary(ui, "Cancelar").clicked() {
+                    if secondary(ui, t!("Cancelar")).clicked() {
                         self.confirm_uninstall = false;
                     }
                 });
@@ -401,19 +417,19 @@ impl App {
         let (tx, rx) = channel();
         self.engine.send(Cmd::Uninstall(tx));
         let Ok(mut left) = rx.recv_timeout(Duration::from_secs(20)) else {
-            shell::error(NAME, "Windows tardó demasiado en responder y no se pudo confirmar la desinstalación. Usa Cerrar Initial, ábrela e intenta de nuevo.");
+            shell::error(NAME, t!("Windows tardó demasiado en responder y no se pudo confirmar la desinstalación. Usa Cerrar Initial, ábrela e intenta de nuevo."));
             return;
         };
         shell::remove_icon();
         shell::show_window(self.hwnd, false);
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
         if !shell::delete_self_on_exit() {
-            left.push(format!("Borra a mano el programa: {exe}"));
+            left.push(t!("Borra a mano el programa: {0}", exe));
         }
         if left.is_empty() {
-            shell::info(NAME, "Se borraron tu configuración y tu historial. El programa se elimina al cerrar este aviso.");
+            shell::info(NAME, t!("Se borraron tu configuración y tu historial. El programa se elimina al cerrar este aviso."));
         } else {
-            shell::error(NAME, &format!("La app se desinstaló, pero quedó algo pendiente:\n\n{}", left.join("\n")));
+            shell::error(NAME, &t!("La app se desinstaló, pero quedó algo pendiente:\n\n{0}", left.join("\n")));
         }
         std::process::exit(0);
     }
@@ -454,16 +470,16 @@ fn plain_row(ui: &mut Ui, kind: Option<Kind>, title: &str, sub: &str, state: &st
 
 /// "Tienes la 1.0. Windows ofrece la 1.1, del 2026-10-28".
 fn offer(u: &DriverUpdate) -> String {
-    let now = u.now.as_ref().map_or(String::new(), |n| format!("Tienes la {n}. "));
-    let new = if u.version.is_empty() { "otra versión" } else { &format!("la {}", u.version) };
-    format!("{now}Windows ofrece {new}, del {}", u.date)
+    let now = u.now.as_ref().map_or(String::new(), |n| t!("Tienes la {0}. ", n));
+    let new = if u.version.is_empty() { t!("otra versión") } else { &t!("la {0}", u.version) };
+    t!("{0}Windows ofrece {1}, del {2}", now, new, u.date)
 }
 
 /// Dónde está cada driver en Windows, que esconde los opcionales en una parte cerrada.
 fn where_in_windows<'a>(ui: &mut Ui, ups: impl Iterator<Item = &'a DriverUpdate> + Clone) {
     for (optional, help) in [
-        (true, "Los opcionales: \"Ver en Windows\" abre \"Optional updates\". Ahí despliega \"Driver updates\" y marca el del mismo nombre. Lo que veas en \"Windows updates\" es del sistema, no de este driver."),
-        (false, "Los pendientes: \"Ver en Windows\" abre Windows Update. Están en la lista principal con el mismo nombre."),
+        (true, t!("Los opcionales: \"Ver en Windows\" abre \"Optional updates\". Ahí despliega \"Driver updates\" y marca el del mismo nombre. Lo que veas en \"Windows updates\" es del sistema, no de este driver.")),
+        (false, t!("Los pendientes: \"Ver en Windows\" abre Windows Update. Están en la lista principal con el mismo nombre.")),
     ] {
         if ups.clone().any(|u| u.optional == optional) {
             ui.add_space(14.0);
@@ -477,12 +493,12 @@ fn driver_row(ui: &mut Ui, info: Info, maker: Option<&'static Maker>, offered: O
     let rect = info_row(ui, 50.0, info);
     row_buttons(ui, rect, 330.0, |ui| {
         if let Some(m) = maker
-            && secondary(ui, &format!("Sitio de {}", m.name)).on_hover_text(m.url).clicked()
+            && secondary(ui, &t!("Sitio de {0}", m.name)).on_hover_text(m.url).clicked()
         {
             shell::open_maker(m);
         }
         if let Some(u) = offered
-            && secondary(ui, "Ver en Windows").on_hover_text(if u.optional { "Abre las actualizaciones opcionales de Windows" } else { "Abre Windows Update" }).clicked()
+            && secondary(ui, t!("Ver en Windows")).on_hover_text(if u.optional { t!("Abre las actualizaciones opcionales de Windows") } else { t!("Abre Windows Update") }).clicked()
         {
             shell::open_update(u.optional);
         }
@@ -520,9 +536,23 @@ fn info_row(ui: &mut Ui, high: f32, i: Info) -> Rect {
     rect
 }
 
+/// El idioma de "Español (México), teclado Latinoamericano". Hay idiomas con coma entre paréntesis.
+fn language(full: &str) -> &str {
+    let cut = full.rsplit_once(", ").or_else(|| full.rsplit_once('，')).map(|c| c.0);
+    cut.filter(|l| l.matches('(').count() == l.matches(')').count()).unwrap_or(full)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_language_goes_without_its_keyboard() {
+        assert_eq!(language("Español (México), teclado Latinoamericano"), "Español (México)");
+        assert_eq!(language("Spanish (Mexico)，Latin American 键盘"), "Spanish (Mexico)");
+        assert_eq!(language("Chinese (Simplified, China)"), "Chinese (Simplified, China)");
+        assert_eq!(language("Chinese (Simplified, China), US keyboard"), "Chinese (Simplified, China)");
+    }
 
     /// Con botones o sin ellos, cada fila ocupa su alto completo y la siguiente no se encima.
     #[test]

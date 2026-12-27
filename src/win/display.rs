@@ -79,8 +79,14 @@ pub fn screens() -> Screens {
         let node = Node::find(&instance(&path));
         let conn = connection(t.outputTechnology);
         let mut name = from_wide(&t.monitorFriendlyDeviceName);
+        // La clave no cambia con el idioma de la app.
+        let mut fixed = name.clone();
         if name.is_empty() {
-            name = if conn == Conn::Internal { "Pantalla integrada".into() } else { node.map(|n| n.name()).unwrap_or_else(|| "Monitor".into()) };
+            (name, fixed) = match node.map(|n| n.name()) {
+                _ if conn == Conn::Internal => (t!("Pantalla integrada").into(), "Pantalla integrada".into()),
+                Some(n) => (n.clone(), n),
+                None => (t!("Monitor").into(), "Monitor".into()),
+            };
         }
         let mut detail = String::new();
         if let Some(m) = source_index(p).and_then(|i| modes.get(i)) {
@@ -94,7 +100,7 @@ pub fn screens() -> Screens {
             }
         }
         out.devices.push(Device {
-            key: format!("disp:{:04x}{:04x}:{}", t.edidManufactureId, t.edidProductCodeId, name.to_lowercase()),
+            key: format!("disp:{:04x}{:04x}:{}", t.edidManufactureId, t.edidProductCodeId, fixed.to_lowercase()),
             sys_id: path,
             name,
             kind: Kind::Display,

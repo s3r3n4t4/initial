@@ -57,7 +57,7 @@ fn layout_name(hkl: u32) -> String {
         reg::string(HKEY_LOCAL_MACHINE, &format!(r"{BASE}\{dev:08x}"), "Layout Text")
     };
     match layout {
-        Some(l) => format!("{language}, teclado {l}"),
+        Some(l) => t!("{0}, teclado {1}", language, l),
         None => language,
     }
 }

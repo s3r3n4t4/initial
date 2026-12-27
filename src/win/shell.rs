@@ -88,9 +88,9 @@ const RETRY: usize = 1;
 
 fn tip() -> &'static str {
     if BUSY.load(Ordering::Relaxed) {
-        "Initial: acomodando tus programas"
+        t!("Initial: acomodando tus programas")
     } else if MIC.load(Ordering::Relaxed) {
-        "Initial: micrófonos bloqueados"
+        t!("Initial: micrófonos bloqueados")
     } else {
         "Initial"
     }
@@ -219,12 +219,12 @@ unsafe fn menu(hwnd: HWND) {
     let choice = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let check = if AUTO.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
-        let _ = AppendMenuW(m, MF_STRING, ID_OPEN, w!("Abrir"));
-        let _ = AppendMenuW(m, MF_STRING | check, ID_AUTO, w!("Prioridad automática"));
+        let _ = AppendMenuW(m, MF_STRING, ID_OPEN, &HSTRING::from(t!("Abrir")));
+        let _ = AppendMenuW(m, MF_STRING | check, ID_AUTO, &HSTRING::from(t!("Prioridad automática")));
         let mic = MIC.load(Ordering::Relaxed);
-        let _ = AppendMenuW(m, MF_STRING | if mic { MF_CHECKED } else { MF_UNCHECKED }, ID_MIC, w!("Bloquear micrófonos"));
+        let _ = AppendMenuW(m, MF_STRING | if mic { MF_CHECKED } else { MF_UNCHECKED }, ID_MIC, &HSTRING::from(t!("Bloquear micrófonos")));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, if mic { w!("Salir (los micrófonos seguirán en silencio)") } else { w!("Salir") });
+        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, &HSTRING::from(if mic { t!("Salir (los micrófonos seguirán en silencio)") } else { t!("Salir") }));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         let _ = SetForegroundWindow(hwnd);
@@ -354,7 +354,7 @@ pub fn single_instance(quiet: bool) -> bool {
         Err(_) => {}
     }
     if !quiet {
-        info("Initial", "Initial ya está abierta, pero no se pudo mostrar su ventana. Búscala en la bandeja. Si la abriste como administrador, ciérrala y ábrela normal: no necesita esos permisos.");
+        info("Initial", t!("Initial ya está abierta, pero no se pudo mostrar su ventana. Búscala en la bandeja. Si la abriste como administrador, ciérrala y ábrela normal: no necesita esos permisos."));
     }
     false
 }
@@ -536,6 +536,10 @@ pub fn data_dir() -> PathBuf {
         return d.into();
     }
     known_folder(&FOLDERID_LocalAppData).join("Initial")
+}
+
+pub fn fonts_dir() -> PathBuf {
+    known_folder(&FOLDERID_Fonts)
 }
 
 pub fn known_folder(id: &GUID) -> PathBuf {

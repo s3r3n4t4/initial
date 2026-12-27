@@ -3,6 +3,7 @@
 //! `config.json` es legible. `config.seal` guarda la misma configuración cifrada
 //! por Windows para este usuario; si no coinciden, alguien más la modificó.
 //! Otro programa que corra con la misma cuenta de Windows podría sellar una propia: contra eso no protege.
+use crate::lang::Lang;
 use crate::model::{Config, Event};
 use crate::setup::Area;
 use crate::win::seal;
@@ -29,7 +30,8 @@ fn parse(bytes: &[u8]) -> Option<Config> {
     let mut c: Config = serde_json::from_slice(bytes).ok()?;
     let far = |v: i32| v.clamp(-100_000, 100_000);
     let size = |v: i32| v.clamp(0, 100_000);
-    for a in &mut c.setup.apps {
+    c.setup.tidy();
+    for a in c.setup.layouts_mut().flat_map(|l| &mut l.apps) {
         let p = &mut a.place;
         p.at = Area::new(far(p.at.x), far(p.at.y), size(p.at.w), size(p.at.h));
         p.base = p.base.map(size);
@@ -41,6 +43,24 @@ fn parse(bytes: &[u8]) -> Option<Config> {
         }
     }
     Some(c)
+}
+
+/// El idioma de la última vez, para lo que se muestra antes de abrir la configuración.
+/// Sin configuración, o si no se puede leer, el de Windows. Una de cuando la app solo hablaba español sigue en español.
+pub fn language(dir: &Path) -> Lang {
+    language_or(fs::read(dir.join(CONFIG)).ok().as_deref(), crate::win::language())
+}
+
+fn language_or(file: Option<&[u8]>, windows: Lang) -> Lang {
+    file.and_then(parse).map_or(windows, |c| c.lang.unwrap_or_default())
+}
+
+#[cfg(test)]
+#[test]
+fn a_damaged_config_speaks_the_language_of_windows() {
+    assert_eq!(language_or(None, Lang::Fr), Lang::Fr);
+    assert_eq!(language_or(Some(b"{ roto"), Lang::Fr), Lang::Fr);
+    assert_eq!(language_or(Some(b"{}"), Lang::Fr), Lang::Es);
 }
 
 /// Pasa los datos de una carpeta anterior a la nueva. Copia todo antes de borrar nada.
@@ -159,7 +179,7 @@ impl Store {
 
     fn seal(&self, config: &Config) -> io::Result<Vec<u8>> {
         let bytes = serde_json::to_vec_pretty(config)?;
-        let sealed = seal::close(&bytes).ok_or_else(|| io::Error::other("Windows no pudo sellar la configuración"))?;
+        let sealed = seal::close(&bytes).ok_or_else(|| io::Error::other(t!("Windows no pudo sellar la configuración")))?;
         self.prepare(SEAL, &sealed)?;
         Ok(bytes)
     }
@@ -331,9 +351,20 @@ mod tests {
     }
 
     #[test]
+    fn an_older_configuration_stays_in_spanish() {
+        let mut s = store("idioma");
+        assert_eq!(language(&s.dir), crate::win::language());
+        s.save(&Config::default()).unwrap();
+        assert_eq!(language(&s.dir), Lang::Es);
+        s.save(&Config { lang: Some(Lang::De), ..Default::default() }).unwrap();
+        assert_eq!(language(&s.dir), Lang::De);
+        let _ = fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
     fn impossible_numbers_are_corrected() {
         let app = r#"{"setup":{"apps":[{"id":1,"name":"a","target":{"Exe":"a"},"place":{"monitor":"m","base":[-5,99999999],"at":{"x":-2147483648,"y":2147483647,"w":-2147483648,"h":2147483647}}}]}}"#;
-        let p = parse(app.as_bytes()).unwrap().setup.apps[0].place.clone();
+        let p = parse(app.as_bytes()).unwrap().setup.active.apps[0].place.clone();
         assert_eq!((p.at, p.base), (Area::new(-100_000, 100_000, 0, 100_000), [0, 100_000]));
         let m = crate::setup::Monitor { key: "m".into(), name: "m".into(), primary: true, area: Area::new(0, 0, 100, 100), work: Area::new(0, 0, 100, 100) };
         assert!(p.real(&m, false).w <= 100);

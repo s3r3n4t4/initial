@@ -300,7 +300,7 @@ fn describe(d: &IMMDevice, flow: EDataFlow, bt: &BtMap) -> Option<Device> {
     };
     let name = match conn {
         _ if screen => desc.clone(),
-        Conn::Jack => format!("Jack de la PC ({iface})"),
+        Conn::Jack => t!("Jack de la PC ({0})", iface),
         Conn::Internal | Conn::Virtual => desc.clone(),
         _ => iface.clone(),
     };

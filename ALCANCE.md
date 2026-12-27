@@ -6,11 +6,15 @@ Antes se llamaba Accesories Gateway.
 - **Initial Setup** (tab "Setup"): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
 - **Initial Accesories** (tab "Accesories"): qué accesorios están conectados, cuál se usa primero y con qué configuración.
 
-Estado: 0.3.3, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
+Estado: 0.4.0, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
+
+Idiomas: español, inglés, portugués, chino, alemán y francés, en Ajustes. La primera vez usa el de Windows, o inglés si no es uno de ellos. Los textos van dentro del programa; las letras chinas son las de Windows.
 
 ## Initial Setup
 
 - Dibuja los monitores a escala, como están acomodados en Windows, y ahí se arrastra cada programa.
+- Guarda hasta 3 acomodos, cada uno con su nombre, sus programas y sus lugares. Siempre hay uno activo, que es el que abre al iniciar sesión. Se puede ver y editar otro sin activarlo. Uno nuevo empieza vacío, como copia de otro o con lo que está abierto.
+- Al activar otro con ventanas abiertas, pregunta primero si las cierra o las deja, y después abre las nuevas. Lo que está en los dos acomodos no se cierra, solo se mueve. Nunca cierra a la fuerza: si un programa pregunta por algo sin guardar, espera la respuesta, y si se cancela sigue activo el anterior. Initial no se cierra.
 - Se cambia el tamaño desde las orillas. Se pega a bordes, mitades, tercios y otras ventanas.
 - Si el programa no permite cambiar su tamaño, solo se elige la posición. Se detecta al ver su ventana por primera vez.
 - Cada programa puede abrir normal, maximizado o minimizado.
@@ -26,7 +30,7 @@ Límites:
 
 - No puede mover programas que corren como administrador. Los abre, y Windows pide permiso.
 - En programas con varias ventanas, como Chrome, coloca las ventanas pero no elige su contenido.
-- Solo ve las ventanas del escritorio virtual actual.
+- Solo ve las ventanas del escritorio virtual actual, así que tampoco cierra las de otros.
 - Un programa que solo queda en la bandeja no tiene ventana que acomodar.
 
 ## Initial Accesories, v1
@@ -77,7 +81,7 @@ Unas bocinas, audífonos o un micrófono nuevos quedan al final de su lista: con
 - Sin cuentas, nube, telemetría ni reportes automáticos de errores.
 - Sin código de red propio. También se revisan las dependencias.
 - La configuración y los registros se guardan solo en la PC, en la carpeta local del usuario, que las empresas no copian a sus servidores.
-- Con una alerta de configuración modificada se usa la última versión propia. Si no hay copia protegida para comparar, no se aplica ni se guarda nada hasta que el usuario la acepte.
+- Con una alerta de configuración modificada se usa la última versión propia. Si no hay copia protegida para comparar, no se aplica ni se guarda nada hasta que el usuario la acepte. Lo único que toma de ella es el idioma de los textos, para que el aviso se entienda.
 - Si la app falla, anota dónde en `fallas.txt`, solo en la PC.
 - Soporte abre en el navegador una publicación en X con la mención ya escrita. La dirección es fija y no lleva datos de la app ni de la PC.
 - La app carga las bibliotecas de Windows solo desde la carpeta del sistema, aunque haya otras con el mismo nombre junto al ejecutable.
