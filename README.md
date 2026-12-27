@@ -16,6 +16,16 @@ Descarga la versión más reciente en [Releases](https://github.com/s3r3n4t4/ini
 
 Soporte: [@salazarparis en X](https://x.com/salazarparis).
 
+## Así se ve
+
+**Setup inicial:** eliges qué programas se abren, en qué monitor y de qué tamaño.
+
+![Setup inicial: dos monitores dibujados a escala, con Claude y tres ventanas de Chrome en su lugar, y la lista de programas debajo](assets/capturas/setup-inicial.png)
+
+**Accesorios:** se usa el primero de la lista que esté conectado.
+
+![Bocinas y audífonos: 13 salidas de audio en orden de prioridad, con los audífonos Arctis Nova Pro Wireless en uso](assets/capturas/bocinas-y-audifonos.png)
+
 ## Requisitos
 
 - Windows 11 o Windows 10, de 64 bits (x64).
