@@ -6,7 +6,7 @@ Antes se llamaba Accesories Gateway.
 - **Initial Setup** (tab "Setup"): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
 - **Initial Accesories** (tab "Accesories"): qué accesorios están conectados, cuál se usa primero y con qué configuración.
 
-Estado: 0.3.2, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
+Estado: 0.3.3, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
 
 ## Initial Setup
 

@@ -26,6 +26,11 @@ Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no 
 
 ## Versiones
 
+### 0.3.3
+
+- **Setup sin scroll de más:** el dibujo de tus monitores ahora ocupa solo el espacio que necesita.
+- **Cambiar el tamaño es más fácil:** los cuadrados de la ventana elegida son más grandes y también se toman por fuera.
+
 ### 0.3.2
 
 - **Avisos al iniciar la PC:** uno cuando empieza a abrir tus programas y otro cuando ya están en su lugar.

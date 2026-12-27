@@ -11,9 +11,14 @@ use eframe::egui::*;
 use std::collections::HashMap;
 
 /// Qué tan cerca de una orilla hay que tomarla para cambiar el tamaño.
-const GRIP: f32 = 7.0;
+const GRIP: f32 = 9.0;
+/// Cuadrados de las esquinas de la ventana elegida.
+const HANDLE: f32 = 12.0;
 /// Marco de cada monitor en el dibujo.
 const BEZEL: f32 = 2.0;
+/// Aire del lienzo alrededor de los monitores. Arriba cabe el nombre de cada uno.
+const PAD_TOP: Vec2 = vec2(24.0, 36.0);
+const PAD_BOTTOM: Vec2 = vec2(24.0, 20.0);
 
 struct Grab {
     id: u32,
@@ -45,15 +50,25 @@ struct Scale {
     from: Vec2,
 }
 
+/// Rectángulo que encierra a todos los monitores, en pixeles reales.
+fn bounds(monitors: &[Monitor]) -> Rect {
+    monitors.iter().map(|m| Rect::from_min_max(pos2(m.area.x as f32, m.area.y as f32), pos2(m.area.right() as f32, m.area.bottom() as f32))).fold(Rect::NOTHING, Rect::union)
+}
+
+/// Alto del lienzo: el que piden los monitores a todo lo ancho, sin pasar de `most`.
+fn canvas_height(monitors: &[Monitor], width: f32, most: f32) -> f32 {
+    if monitors.is_empty() {
+        return 160.0;
+    }
+    let all = bounds(monitors);
+    ((width - PAD_TOP.x - PAD_BOTTOM.x) * all.height() / all.width() + PAD_TOP.y + PAD_BOTTOM.y).min(most)
+}
+
 impl Scale {
     fn fit(monitors: &[Monitor], into: Rect) -> Scale {
-        let x = monitors.iter().map(|m| m.area.x).min().unwrap_or(0) as f32;
-        let y = monitors.iter().map(|m| m.area.y).min().unwrap_or(0) as f32;
-        let r = monitors.iter().map(|m| m.area.right()).max().unwrap_or(1) as f32;
-        let b = monitors.iter().map(|m| m.area.bottom()).max().unwrap_or(1) as f32;
-        let k = (into.width() / (r - x)).min(into.height() / (b - y));
-        let size = vec2(r - x, b - y) * k;
-        Scale { k, from: into.min.to_vec2() + (into.size() - size) / 2.0 - vec2(x, y) * k }
+        let all = bounds(monitors);
+        let k = (into.width() / all.width()).min(into.height() / all.height());
+        Scale { k, from: into.min.to_vec2() + (into.size() - all.size() * k) / 2.0 - all.min.to_vec2() * k }
     }
     fn rect(&self, a: &Area) -> Rect {
         Rect::from_min_size(pos2(a.x as f32, a.y as f32) * self.k + self.from, vec2(a.w as f32, a.h as f32) * self.k)
@@ -269,8 +284,9 @@ impl App {
     }
 
     fn canvas(&mut self, ui: &mut Ui, s: &Snapshot) {
-        // Crece con la ventana, y deja a la vista el principio de la lista.
-        let high = (ui.ctx().content_rect().height() * 0.54).clamp(340.0, 760.0);
+        // Solo un poco más grande que los monitores, y deja a la vista el principio de la lista.
+        let most = (ui.ctx().content_rect().height() * 0.54).clamp(340.0, 760.0);
+        let high = canvas_height(&s.monitors, ui.available_width(), most);
         let (rect, back) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::click());
         canvas(ui.painter(), rect);
         if s.monitors.is_empty() {
@@ -280,7 +296,7 @@ impl App {
         if back.clicked() {
             self.desk.selected = None;
         }
-        let into = Rect::from_min_max(rect.min + vec2(24.0, 36.0), rect.max - vec2(24.0, 20.0));
+        let into = Rect::from_min_max(rect.min + PAD_TOP, rect.max - PAD_BOTTOM);
         let k = Scale::fit(&s.monitors, into);
         for m in &s.monitors {
             let r = k.rect(&m.area);
@@ -311,13 +327,14 @@ impl App {
         let shown = if place.show == Show::Max { m.work } else { real };
         let r = k.rect(&shown);
         let id = Id::unique(("ventana", a.id));
-        let e = ui.interact(r, id, Sense::click_and_drag());
         let on = self.desk.selected == Some(a.id);
+        let locked = a.is_fixed() || place.show != Show::Normal;
+        // Los cuadrados salen de la ventana: también se toman por fuera.
+        let e = ui.interact(if on && !locked { r.expand(HANDLE / 2.0) } else { r }, id, Sense::click_and_drag());
         e.widget_info(|| WidgetInfo::selected(Role::Button, true, on, format!("{} en {}, {}", a.name, m.name, size_label(a, &real))));
 
         let title = s.config.setup.title(a);
         let (name, account) = s.config.setup.lines(a);
-        let locked = a.is_fixed() || place.show != Show::Normal;
         if e.clicked() || e.drag_started() {
             self.desk.selected = Some(a.id);
         }
@@ -388,7 +405,7 @@ impl App {
         }
         if on && !locked {
             for at in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()] {
-                ui.painter().rect(Rect::from_center_size(at, Vec2::splat(7.0)), 2, BG, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+                ui.painter().rect(Rect::from_center_size(at, Vec2::splat(HANDLE)), 3, BG, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
             }
         }
         focus_ring(ui, &e, r, 4);
@@ -679,5 +696,30 @@ impl App {
         if r.should_close() {
             self.desk.confirm_clear = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(x: i32, y: i32, w: i32, h: i32) -> Monitor {
+        let area = Area::new(x, y, w, h);
+        Monitor { key: String::new(), name: String::new(), primary: false, area, work: area }
+    }
+
+    #[test]
+    fn the_canvas_hugs_the_monitors() {
+        let two = [monitor(0, 1900, 5120, 1440), monitor(5120, 0, 2160, 3840)];
+        let high = canvas_height(&two, 852.0, 760.0);
+        let k = Scale::fit(&two, Rect::from_min_max(PAD_TOP.to_pos2(), pos2(852.0, high) - PAD_BOTTOM));
+        let (a, b) = (k.rect(&two[0].area), k.rect(&two[1].area));
+        assert!((a.left() - PAD_TOP.x).abs() < 0.1 && (b.right() - (852.0 - PAD_BOTTOM.x)).abs() < 0.1);
+        assert!((b.top() - PAD_TOP.y).abs() < 0.1 && (b.bottom() - (high - PAD_BOTTOM.y)).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_tall_monitor_does_not_push_the_list_away() {
+        assert_eq!(canvas_height(&[monitor(0, 0, 1080, 1920)], 852.0, 400.0), 400.0);
     }
 }
