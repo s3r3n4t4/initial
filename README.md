@@ -10,9 +10,11 @@
 
 Abre tus programas en su lugar y ordena tus accesorios en Windows. Todo se queda en tu PC.
 
-Hecha con Rust. Es de código abierto, con licencia [MIT](LICENSE).
+[![Descargar Initial para Windows](assets/etiquetas/descargar.svg)](https://github.com/s3r3n4t4/initial/releases/latest/download/Initial.exe)
 
-Descarga la versión más reciente en [Releases](https://github.com/s3r3n4t4/initial/releases/latest).
+El botón baja `Initial.exe`, la versión más reciente. Pesa unos 6 MB y no necesita instalador. También puedes [ver todas las versiones](https://github.com/s3r3n4t4/initial/releases).
+
+Hecha con Rust. Es de código abierto, con licencia [MIT](LICENSE).
 
 Soporte: [@salazarparis en X](https://x.com/salazarparis).
 
@@ -25,6 +27,16 @@ Soporte: [@salazarparis en X](https://x.com/salazarparis).
 **Accesorios:** se usa el primero de la lista que esté conectado.
 
 ![Bocinas y audífonos: 13 salidas de audio en orden de prioridad, con los audífonos Arctis Nova Pro Wireless en uso](assets/capturas/bocinas-y-audifonos.png)
+
+## Cómo empezar
+
+1. Descarga `Initial.exe` con el botón de arriba.
+2. Muévelo a una carpeta donde se vaya a quedar, por ejemplo Documentos, y ábrelo.
+3. Si Windows muestra "Windows protegió su PC", es porque el archivo aún no tiene firma digital. Elige "Más información" y luego "Ejecutar de todas formas".
+
+Para confirmar que es el archivo original, compara su huella SHA-256 con la de `SHA256.txt`, que está en la [versión más reciente](https://github.com/s3r3n4t4/initial/releases/latest).
+
+**¿Ya tienes Initial?** Abre la descarga desde donde quedó: te pregunta si quieres actualizar y conserva tu configuración.
 
 ## Requisitos
 
