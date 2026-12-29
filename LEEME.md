@@ -106,6 +106,12 @@ $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=pc"; cargo build --releas
 3. Comprueba que tu nombre de usuario no aparezca en el ejecutable y anota su huella en `dist/SHA256.txt`.
 4. En https://github.com/s3r3n4t4/initial, crea una versión (Release) con ese número y sube `Initial.exe` y `SHA256.txt`, siempre con esos nombres: el botón de descarga de la portada baja el `Initial.exe` de la más reciente. Agrega también la versión y sus funciones a `README.md`, y cambia el número en `assets/etiquetas/version.svg`, que es la etiqueta de la portada. "Ver versiones", en Configuración, abre la más reciente; la dirección está en `RELEASES`, en `src/win/shell.rs`.
 
+El commit de la versión debe ir firmado, para que GitHub lo muestre como "Verified". Git firma solo si tiene `commit.gpgsign` activo y una llave agregada en GitHub como "Signing Key". Compruébalo antes de subirlo:
+
+```powershell
+git log -1 --show-signature
+```
+
 ## Código
 
 - `src/model.rs`: los datos que comparten las demás partes.
