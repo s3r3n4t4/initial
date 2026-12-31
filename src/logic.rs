@@ -107,6 +107,7 @@ pub fn adopt_past(cfg: &mut Config, devices: &[Device]) {
             {
                 *k = d.key.clone();
             }
+            cfg.rekey(&old, &d.key);
         }
     }
 }

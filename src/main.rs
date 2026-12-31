@@ -44,7 +44,7 @@ fn run(hidden: bool, updated: bool) -> Result<(), Box<dyn std::error::Error>> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Initial")
             .with_inner_size([1180.0, 800.0])
-            .with_min_inner_size([1080.0, 640.0])
+            .with_min_inner_size([1080.0, 680.0])
             .with_icon(icon)
             .with_visible(!hidden),
         centered: true,
@@ -70,6 +70,7 @@ fn run(hidden: bool, updated: bool) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     TrayAction::ToggleAuto => h.edit(|c| c.auto = !c.auto),
                     TrayAction::ToggleMic => h.edit(|c| c.mic_block = !c.mic_block),
+                    TrayAction::Setup(id) => h.send(engine::Cmd::Activate(id)),
                     TrayAction::Quit => h.quit(),
                 }),
             );

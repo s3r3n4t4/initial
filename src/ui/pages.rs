@@ -86,14 +86,18 @@ impl App {
 
     pub(super) fn output(&mut self, ui: &mut Ui, s: &Snapshot) {
         let out = s.current[0].as_ref().map_or(t!("nada conectado").into(), |k| s.config.title(k));
-        hero(ui, t!("Escuchas por"), &t!("{0}.", out), |ui| self.state_note(ui, s, 0, List::Output));
+        let top = if self.live { t!("Escuchas por") } else { t!("Con este setup escuchas por") };
+        hero(ui, top, &t!("{0}.", out), |ui| self.state_note(ui, s, 0, List::Output));
         band(ui, BG, 8.0, |ui| self.list(ui, s, List::Output));
     }
 
     pub(super) fn mics(&mut self, ui: &mut Ui, s: &Snapshot) {
         let blocked = s.config.mic_block;
         let mic = s.current[1].as_ref().map(|k| s.config.title(k));
+        let live = self.live;
         let (top, accent) = match (blocked, mic) {
+            (true, _) if !live => (t!("Con este setup tus micrófonos quedan"), t!("bloqueados.").to_string()),
+            (_, Some(m)) if !live => (t!("Con este setup hablas por"), t!("{0}.", m)),
             (true, _) if s.mics_silent => (t!("Tus micrófonos están"), t!("bloqueados.").to_string()),
             (true, _) => (t!("El bloqueo está"), t!("incompleto.").to_string()),
             (_, Some(m)) => (t!("Hablas por"), t!("{0}.", m)),
@@ -103,9 +107,13 @@ impl App {
             self.state_note(ui, s, 1, List::Input);
             // Al bloquear, el botón para quitarlo queda en la franja superior de todas las secciones.
             if !blocked && primary(ui, t!("Bloquear micrófonos")).clicked() {
-                self.engine.edit(|c| c.mic_block = true);
+                self.edit_seen(|c| c.mic_block = true);
             }
-            if blocked && !s.autostart {
+            // En el activo, quitarlo está en la franja de arriba.
+            if blocked && !live && secondary(ui, t!("Desbloquear micrófonos")).clicked() {
+                self.edit_seen(|c| c.mic_block = false);
+            }
+            if blocked && live && !s.autostart {
                 text(ui, t!("Si reinicias, siguen en silencio, pero los que conectes después no se bloquean hasta que abras Initial."), W::Regular, 15.0, BODY);
                 if secondary(ui, t!("Iniciar con Windows")).clicked() {
                     // Setup se veía apagado. Solo se enciende en Configuración.
@@ -146,7 +154,8 @@ impl App {
 
     pub(super) fn displays(&mut self, ui: &mut Ui, s: &Snapshot) {
         let main = s.current[2].as_ref().map_or(t!("sin detectar").into(), |k| s.config.title(k));
-        hero(ui, t!("Tu pantalla principal es"), &t!("{0}.", main), |ui| self.state_note(ui, s, 2, List::Display));
+        let top = if self.live { t!("Tu pantalla principal es") } else { t!("Con este setup tu pantalla principal es") };
+        hero(ui, top, &t!("{0}.", main), |ui| self.state_note(ui, s, 2, List::Display));
         band(ui, BG, 8.0, |ui| self.list(ui, s, List::Display));
     }
 
@@ -370,7 +379,7 @@ impl App {
                     self.engine.edit(move |c| c.lang = Some(pick));
                 }
             });
-            if switch(ui, t!("Iniciar con Windows"), t!("Arranca oculta en la bandeja cuando entras a tu sesión. Setup inicial lo necesita para abrir tus programas."), s.autostart) {
+            if switch(ui, t!("Iniciar con Windows"), t!("Arranca oculta en la bandeja cuando entras a tu sesión. Hace falta para que tus programas se abran solos."), s.autostart) {
                 self.engine.send(Cmd::SetAutostart(!s.autostart));
             }
             if switch(ui, t!("Usar el mismo dispositivo para llamadas"), t!("Si lo apagas, Windows conserva aparte el dispositivo de comunicaciones."), s.config.calls) {

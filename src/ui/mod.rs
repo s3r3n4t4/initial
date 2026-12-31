@@ -8,7 +8,7 @@ mod theme;
 use crate::config::Tamper;
 use crate::engine::{Cmd, Handle, Snapshot, Switching};
 use crate::lang::{self, Lang};
-use crate::model::List;
+use crate::model::{Config, List};
 use crate::runner;
 use crate::win::shell;
 use eframe::egui::collapsing_header::CollapsingState;
@@ -51,6 +51,11 @@ pub struct App {
     /// "Accesorios" está desplegado en el menú.
     unfolded: bool,
     desk: setup::Desk,
+    /// El setup que se ve en Programas y Accesorios, y si es el activo.
+    setup: u32,
+    live: bool,
+    /// Lo que publica el motor, con los accesorios del setup que se ve en lugar de los del activo.
+    shown: Option<(Arc<Snapshot>, u32, Arc<Snapshot>)>,
     /// Fila abierta.
     open: Option<String>,
     /// Fila que hay que dejar a la vista.
@@ -88,6 +93,9 @@ impl App {
             page: Page::Desk,
             unfolded: false,
             desk: Default::default(),
+            setup: 0,
+            live: true,
+            shown: None,
             open: None,
             reveal: None,
             alias: String::new(),
@@ -117,6 +125,8 @@ impl App {
         };
         self.unfolded = true;
         self.go(page);
+        // El aviso habla de lo que pasa ahora: se ve en el setup activo.
+        self.desk.see(s.config.setup.active.id);
         self.alias = saved.alias.clone().unwrap_or_default();
         (self.open, self.reveal) = (Some(key.to_string()), Some(key.to_string()));
     }
@@ -127,6 +137,33 @@ impl App {
         self.draft = None;
     }
 
+    /// Cambia los accesorios del setup que se ve, sea o no el activo.
+    fn edit_seen(&self, f: impl FnOnce(&mut Config) + Send + 'static) {
+        let id = self.setup;
+        self.engine.edit(move |c| c.edit_as(id, f));
+    }
+
+    /// Lo que publica el motor, visto desde el setup elegido en el menú.
+    fn shown(&mut self, s: &Arc<Snapshot>) -> Arc<Snapshot> {
+        if self.live {
+            return s.clone();
+        }
+        if let Some((from, id, made)) = &self.shown
+            && Arc::ptr_eq(from, s)
+            && *id == self.setup
+        {
+            return made.clone();
+        }
+        let mut made = (**s).clone();
+        made.config = s.config.seen_as(self.setup);
+        // Todavía no se usa: lo que cuenta es cuál usaría, y nada está elegido a mano.
+        made.current = [List::Output, List::Input, List::Display].map(|l| made.config.list(l).iter().find(|k| s.device(k).is_some()).cloned());
+        made.manual = [false; 3];
+        let made = Arc::new(made);
+        self.shown = Some((s.clone(), self.setup, made.clone()));
+        made
+    }
+
     fn side(&mut self, ui: &mut Ui, s: &Snapshot) {
         ui.spacing_mut().item_spacing.y = 4.0;
         let (top, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
@@ -134,8 +171,10 @@ impl App {
         logo(ui.painter(), top.min + vec2(14.0, 0.0), 40.0);
         let name = line(ui.painter(), "Initial", font(W::Semi, 22.0), INK, -0.8, 140.0);
         put(ui.painter(), pos2(top.left() + 66.0, top.center().y - name.size().y / 2.0), name);
-        ui.add_space(32.0);
-        if side_item(ui, t!("Setup inicial"), self.page == Page::Desk, 0) {
+        ui.add_space(24.0);
+        self.setup_picker(ui, s);
+        ui.add_space(14.0);
+        if side_item(ui, t!("Programas"), self.page == Page::Desk, 0) {
             self.go(Page::Desk);
         }
         // Plegado, el grupo muestra lo que esconde: la sección abierta y los avisos.
@@ -176,7 +215,7 @@ impl App {
         let [setup_hit, auto_hit] = big_switches(
             ui,
             [
-                (t!("Activar setup inicial"), t!("Al entrar a tu sesión, abre tus programas y pone cada uno en su lugar. Inicia con Windows."), setup),
+                (t!("Activar programas"), t!("Al entrar a tu sesión, abre tus programas y pone cada uno en su lugar. Inicia con Windows."), setup),
                 (t!("Activar accesorios"), t!("Usa siempre el accesorio que va primero en tu lista, con su volumen y su perfil. Apagado, decide Windows."), auto),
             ],
         );
@@ -195,7 +234,7 @@ impl App {
     fn off_notice(&mut self, ui: &mut Ui, s: &Snapshot) {
         let (title, help) = match self.page {
             Page::Settings => return,
-            Page::Desk if !s.setup_works() => (t!("Setup inicial aún no está activo"), t!("Tus programas no se abren solos al iniciar. Ve a Configuración y actívalo.")),
+            Page::Desk if !s.setup_works() => (t!("Programas aún no está activo"), t!("Tus programas no se abren solos al iniciar. Ve a Configuración y actívalo.")),
             Page::Desk => return,
             _ if !s.config.auto => (t!("Accesorios aún no está activo"), t!("Initial no aplica tu prioridad, tu volumen ni tus perfiles. Ve a Configuración y actívalo.")),
             _ => return,
@@ -359,8 +398,11 @@ impl eframe::App for App {
         if let Some(k) = shell::touched() {
             self.show_device(&s, &k);
         }
+        self.setup = self.desk.seen(&s.config.setup);
+        self.live = self.setup == s.config.setup.active.id;
         self.menu(ui, &s);
-        self.body(ui, &s);
+        let mine = self.shown(&s);
+        self.body(ui, &s, &mine);
     }
 }
 
@@ -379,7 +421,8 @@ impl App {
     }
 
     /// Contenido de la sección abierta.
-    fn body(&mut self, ui: &mut Ui, s: &Snapshot) {
+    /// `mine`: lo mismo que `s`, con los accesorios del setup que se ve.
+    fn body(&mut self, ui: &mut Ui, s: &Snapshot, mine: &Snapshot) {
         CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| {
             let page = self.page as u8;
             scrolling(ui, page, |ui| {
@@ -394,16 +437,17 @@ impl App {
                     self.forget_dialog(ui, s);
                     match self.page {
                         Page::Desk => self.desk(ui, s),
-                        Page::Output => self.output(ui, s),
-                        Page::Mics => self.mics(ui, s),
+                        Page::Output => self.output(ui, mine),
+                        Page::Mics => self.mics(ui, mine),
                         Page::Cameras => self.cameras(ui, s),
-                        Page::Displays => self.displays(ui, s),
-                        Page::Mouse => self.mouse(ui, s),
-                        Page::Keyboard => self.keyboard(ui, s),
+                        Page::Displays => self.displays(ui, mine),
+                        Page::Mouse => self.mouse(ui, mine),
+                        Page::Keyboard => self.keyboard(ui, mine),
                         Page::Watch => self.watch(ui, s),
                         Page::Drivers => self.drivers(ui, s),
                         Page::Settings => self.settings(ui, s),
                     }
+                    self.setup_dialogs(ui, s);
                     // Si la sección termina en una franja gris, el gris sigue hasta el borde de la ventana.
                     let gray = match self.page {
                         Page::Watch => true,
@@ -459,6 +503,9 @@ mod tests {
             page: Page::Output,
             unfolded: false,
             desk: Default::default(),
+            setup: 0,
+            live: true,
+            shown: None,
             open: None,
             reveal: None,
             alias: String::new(),
@@ -609,7 +656,7 @@ mod tests {
         let mut seen = false;
         for i in 0..30 {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(i as f64 * 0.1), ..Default::default() };
-            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
+            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s, &s));
             out.textures_delta.clear();
             seen = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "d29" && c.clip_rect.contains(t.pos)));
         }
@@ -623,10 +670,10 @@ mod tests {
         let mut t = 0.0;
         let mut run = |app: &mut App, events: Vec<egui::Event>| {
             t += 0.2;
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1080.0, 640.0))), time: Some(t), events, ..Default::default() };
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1080.0, 680.0))), time: Some(t), events, ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| {
                 app.menu(ui, s);
-                app.body(ui, s);
+                app.body(ui, s, s);
             });
             out.textures_delta.clear();
             out.shapes
@@ -668,13 +715,13 @@ mod tests {
         let seen = click_through(&mut app, &s, &["Accesorios"]);
         assert_eq!(app.page, Page::Keyboard);
         assert!(place_of(&seen, "Micrófonos").is_none());
-        click_through(&mut app, &s, &["Setup inicial"]);
+        click_through(&mut app, &s, &["Programas"]);
         assert_eq!(app.page, Page::Desk);
     }
 
     #[test]
     fn both_functions_are_turned_on_only_in_settings() {
-        let names = ["Activar setup inicial", "Activar accesorios"];
+        let names = ["Activar programas", "Activar accesorios"];
         for (page, _) in ACCESSORIES.iter().chain(&[(Page::Desk, "")]) {
             let (mut app, _rx, _) = app(&["a"]);
             app.page = *page;
@@ -723,7 +770,7 @@ mod tests {
     #[test]
     fn a_section_that_is_off_says_so_and_leads_to_settings() {
         for (page, _) in ACCESSORIES.into_iter().chain([(Page::Desk, "")]) {
-            let title = if page == Page::Desk { "Setup inicial aún no está activo" } else { "Accesorios aún no está activo" };
+            let title = if page == Page::Desk { "Programas aún no está activo" } else { "Accesorios aún no está activo" };
             let (mut app, _rx, mut config) = app(&["a"]);
             app.page = page;
             (config.auto, config.setup.on) = (false, false);
@@ -784,7 +831,7 @@ mod tests {
         app.page = Page::Desk;
         let mut run = |t: f64, events: Vec<egui::Event>| {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(932.0, 900.0))), time: Some(t), events, ..Default::default() };
-            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
+            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s, &s));
             out.textures_delta.clear();
             out.shapes
         };
@@ -858,7 +905,7 @@ mod tests {
         app.page = Page::Desk;
         let mut run = |t: f64, events: Vec<egui::Event>| {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(932.0, 1400.0))), time: Some(t), events, ..Default::default() };
-            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
+            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s, &s));
             out.textures_delta.clear();
             out.shapes
         };
@@ -950,7 +997,7 @@ mod tests {
                 events.push(egui::Event::PointerMoved(pos2(if i == 60 { 990.0 } else { 500.0 }, 300.0)));
             }
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(i as f64 * 0.1), events, ..Default::default() };
-            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s));
+            let mut out = ctx.run_ui(raw, |ui| app.body(ui, &s, &s));
             out.textures_delta.clear();
             // Lo que se ve en la orilla es blanco cuando no hay barra.
             bar.push(out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.rect.left() > 980.0 && r.rect.width() < 13.0 && r.rect.height() > 40.0 && r.fill.a() > 0)));
@@ -982,7 +1029,7 @@ mod tests {
                     events.push(egui::Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -2000.0), phase: TouchPhase::Move, source: MouseWheelSource::Wheel, modifiers: Modifiers::default() });
                 }
                 let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(i as f64 * 0.1), events, ..Default::default() };
-                let mut out = ctx.run_ui(raw, |ui| app.body(ui, s));
+                let mut out = ctx.run_ui(raw, |ui| app.body(ui, s, s));
                 out.textures_delta.clear();
                 seen = color_at(&out.shapes, pos2(20.0, 598.0));
             }

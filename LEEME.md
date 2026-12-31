@@ -30,13 +30,15 @@ La app no revisa sola si hay una versión nueva, porque no se conecta a internet
 
 ## Acomodar tus programas
 
-1. En Setup inicial, elige "Usar lo que tengo abierto" o "Agregar programa".
+1. En Programas, elige "Usar lo que tengo abierto" o "Agregar programa".
 2. Arrastra cada ventana a su lugar y ajusta su tamaño desde las orillas. Con el teclado: flechas para moverla y Supr para quitarla. Si se enciman, la número 1 de la lista va delante: cambia el orden con las flechas de cada fila o arrastrándola.
 3. El botón de controles de cada fila abre sus ajustes. En navegadores con varias cuentas, como Chrome, ahí eliges con cuál abre cada ventana. El bote de basura la elimina del setup, sin desinstalar el programa.
 4. "Probar ahora" lo aplica sin reiniciar.
-5. En Configuración, enciende "Activar setup inicial". También activa "Iniciar con Windows", que hace falta para esto.
+5. En Configuración, enciende "Activar programas". También activa "Iniciar con Windows", que hace falta para esto.
 
-Puedes tener hasta 3 setups. "Nuevo setup" crea otro, el lápiz le cambia el nombre y "Activar" lo pone en uso: si hay otras ventanas abiertas, primero pregunta si las cierra o las deja. "Cerrar lo abierto" pide a cada programa que se cierre, como con su botón X, así que guarda antes tu trabajo.
+Puedes tener hasta 3 setups, y cada uno guarda sus programas y sus accesorios: el orden de cada lista, los volúmenes, los perfiles de mouse y teclado y el bloqueo de micrófonos. Arriba del menú eliges cuál ves, y "Programas" y "Accesorios" muestran lo de ese. Ahí mismo, "Nuevo setup" crea otro, el lápiz le cambia el nombre y "Activar" lo pone en uso; también puedes activarlo con clic derecho en el ícono de la bandeja. Lo que cambies en un setup que no está activo se aplica cuando lo actives.
+
+Al activar un setup, tus accesorios cambian de inmediato. Si tiene programas y hay otras ventanas abiertas, primero pregunta si las cierra o las deja. "Cerrar lo abierto" pide a cada programa que se cierre, como con su botón X, así que guarda antes tu trabajo.
 
 ## Idioma
 
@@ -46,7 +48,7 @@ En Configuración, "Idioma". Al instalarla usa el de Windows; si vienes de una v
 
 Son lo primero en Configuración:
 
-- **"Activar setup inicial"**: abre y acomoda tus programas al entrar a tu sesión.
+- **"Activar programas"**: abre y acomoda tus programas al entrar a tu sesión.
 - **"Activar accesorios"**: aplica tu orden, volumen y perfiles. Apagado, la app no cambia nada: el mouse y el teclado regresan a como los tenía Windows, y el audio y la pantalla principal se quedan como están hasta que tú o Windows los cambien.
 
 Si uno no está activo, un aviso arriba de sus secciones lo dice y te lleva a Configuración. Cámaras, Monitoreo y Drivers siguen mostrando su información.

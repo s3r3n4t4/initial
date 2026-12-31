@@ -42,6 +42,13 @@ fn parse(bytes: &[u8]) -> Option<Config> {
             (m.speed, m.scroll) = (m.speed.clamp(1, 20), m.scroll.clamp(1, 100));
         }
     }
+    for t in c.setup.others.iter_mut().filter_map(|l| l.gear.as_mut()).flat_map(|g| g.tuned.values_mut()) {
+        t.volume = t.volume.map(|v| v.min(100));
+        if let Some(m) = &mut t.mouse {
+            (m.speed, m.scroll) = (m.speed.clamp(1, 20), m.scroll.clamp(1, 100));
+        }
+    }
+    c.tidy_gear();
     Some(c)
 }
 

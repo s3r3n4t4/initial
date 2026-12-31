@@ -20,11 +20,11 @@ Soporte: [@salazarparis en X](https://x.com/salazarparis).
 
 ## Screenshots
 
-**Setup inicial:** eliges qué programas se abren, en qué monitor, de qué tamaño y cuál va delante.
+**Programas:** eliges qué programas se abren, en qué monitor, de qué tamaño y cuál va delante.
 
-![Setup inicial: dos monitores dibujados a escala, con Claude y tres ventanas de Chrome numeradas según cuál va delante, y el renglón de la elegida marcado en azul claro](assets/capturas/setup-inicial.png)
+![Programas: dos monitores dibujados a escala, con Claude y tres ventanas de Chrome numeradas según cuál va delante, y el renglón de la elegida marcado en azul claro](assets/capturas/setup-inicial.png)
 
-**Accesorios:** se usa el primero de la lista que esté conectado.
+**Accesorios:** se usa el primero de la lista que esté conectado. Cada setup guarda sus programas y sus accesorios, y lo eliges arriba del menú.
 
 ![Bocinas y audífonos: 13 salidas de audio en orden de prioridad, con los audífonos Arctis Nova Pro Wireless en uso](assets/capturas/bocinas-y-audifonos.png)
 
@@ -47,6 +47,13 @@ Para confirmar que es el archivo original, compara su huella SHA-256 con la de `
 Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no la hemos comprobado: si la usas ahí, cuéntanos en [X](https://x.com/salazarparis). No funciona en Windows 7, 8 ni de 32 bits.
 
 ## Versiones
+
+### 1.1.0
+
+- **Un setup lo cambia todo:** cada setup guarda ahora sus programas y también sus accesorios: el orden de bocinas, micrófonos, monitores, mouse y teclado, sus volúmenes, sus perfiles y el bloqueo de micrófonos. Al activar otro, cambia todo junto. Uno sin programas solo cambia tus accesorios, sin tocar tus ventanas.
+- **El setup se elige arriba del menú:** ahí lo activas, le cambias el nombre o lo eliminas. Debajo, "Programas" (antes "Setup inicial") y "Accesorios" muestran lo del setup elegido, así que puedes preparar uno sin activarlo.
+- **Cambia de setup desde la bandeja:** con clic derecho en el ícono de Initial.
+- **Tu configuración sigue igual:** al actualizar, todos tus setups empiezan con los accesorios que tienes hoy.
 
 ### 1.0.0
 

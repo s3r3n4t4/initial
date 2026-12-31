@@ -466,27 +466,6 @@ pub fn sliders(p: &Painter, rect: Rect, open: bool, hover: bool) {
     }
 }
 
-/// Botón pequeño dentro de una tarjeta, con su orilla derecha en `right`. `off`: por qué no se puede usar.
-pub fn mini(ui: &Ui, right: Pos2, id: Id, label: &str, off: Option<&str>) -> bool {
-    let ink = if off.is_some() { MUTED } else { INK };
-    let g = ui.painter().layout_no_wrap(label.into(), font(W::Medium, 14.0), ink);
-    let size = vec2(g.size().x + 24.0, 28.0);
-    let rect = Rect::from_min_size(right - vec2(size.x, size.y / 2.0), size);
-    let r = ui.interact(rect, id, Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), label));
-    let hot = off.is_none() && r.hovered();
-    ui.painter().rect(rect, 8, if hot || off.is_some() { SURFACE } else { BG }, Stroke::new(1.0, if hot { INK } else { LINE }), StrokeKind::Inside);
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
-    focus_ring(ui, &r, rect, 8);
-    match off {
-        Some(why) => {
-            r.on_hover_text(why);
-            false
-        }
-        None => r.on_hover_cursor(CursorIcon::PointingHand).clicked(),
-    }
-}
-
 /// Una opción de una lista donde solo se elige una.
 pub fn choice(ui: &mut Ui, label: &str, on: bool, usable: bool) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());

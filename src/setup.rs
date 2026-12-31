@@ -168,6 +168,9 @@ pub struct Layout {
     /// Vacío en el que viene de una versión con un solo acomodo.
     pub name: String,
     pub apps: Vec<StartApp>,
+    /// Sus accesorios. `None` en el activo, que los tiene en `Config`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gear: Option<crate::model::Gear>,
 }
 
 /// Todos los acomodos. El activo va aparte, así que nunca puede haber dos.
@@ -218,10 +221,10 @@ impl Setup {
             return false;
         }
         let id = self.next_layout();
-        self.others.push(Layout { id, name: name.trim().chars().take(LAYOUT_NAME).collect(), apps });
+        self.others.push(Layout { id, name: name.trim().chars().take(LAYOUT_NAME).collect(), apps, gear: None });
         true
     }
-    /// Lo activa. El que estaba activo se queda guardado.
+    /// Activa sus programas. El que estaba activo se queda guardado. Con los accesorios: `Config::activate`.
     pub fn activate(&mut self, id: u32) -> bool {
         let Some(l) = self.others.iter_mut().find(|l| l.id == id) else { return false };
         std::mem::swap(l, &mut self.active);

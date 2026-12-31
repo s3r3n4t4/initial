@@ -401,11 +401,14 @@ impl Engine {
         self.snap.autostart = shell::autostart();
         self.snap.ready = true;
         shell::set_state(self.cfg.auto, self.cfg.mic_block);
+        let setup = &self.cfg.setup;
+        shell::set_setups(setup.layouts().into_iter().map(|l| (l.id, setup.name(l))).collect(), setup.active.id);
         *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(self.snap.clone());
         (self.wake)();
     }
 
     fn save(&mut self) {
+        self.cfg.tidy_gear();
         // Con una alerta abierta no se pisa el archivo ajeno hasta que el usuario decida.
         let saved = match self.tamper {
             None => self.store.save(&self.cfg),
@@ -814,12 +817,16 @@ impl Engine {
         }
         // Lo que se dijo de un cambio anterior ya no aplica.
         self.snap.problem = None;
-        self.asked = self.strangers(to);
+        // Un setup sin programas solo cambia los accesorios: las ventanas se quedan como están.
+        let plain = self.cfg.setup.layout(to).is_none_or(|l| l.apps.is_empty());
+        self.asked = if plain { vec![] } else { self.strangers(to) };
         let open = setup::counted(self.asked.iter().map(|w| w.1.clone()));
         if open.is_empty() {
             self.launch(to);
         } else {
             self.snap.switching = Some(Switching::Ask { to, open });
+            // Si se pidió desde la bandeja, la pregunta tiene que verse.
+            shell::show();
         }
     }
 
@@ -866,17 +873,39 @@ impl Engine {
         self.launch(to);
     }
 
-    /// Activa un acomodo y abre sus programas.
+    /// Activa un setup: sus accesorios desde ya, y abre sus programas.
     fn launch(&mut self, to: u32) {
-        if self.cfg.setup.layout(to).is_none_or(|l| l.apps.is_empty()) {
-            self.snap.problem = Some(t!("Ese setup ya no tiene programas, así que el cambio se detuvo. Sigue activo {0}.", self.cfg.setup.name(&self.cfg.setup.active)));
+        let before = self.cfg.mic_block;
+        if !self.cfg.activate(to) {
             return;
         }
-        if self.cfg.setup.activate(to) {
-            self.snap.run.clear();
-            self.save();
+        self.snap.run.clear();
+        self.save();
+        self.wear(before);
+        if self.cfg.setup.active.apps.is_empty() {
+            shell::notice(&t!("{0} está activo", self.cfg.setup.name(&self.cfg.setup.active)), t!("Tus accesorios ya siguen este setup."));
+        } else {
             self.run_setup(false, true);
         }
+    }
+
+    /// Lleva el equipo a los accesorios del setup que se acaba de activar.
+    fn wear(&mut self, mic_block: bool) {
+        // Lo elegido a mano era del setup anterior.
+        for t in &mut self.trackers {
+            t.reset();
+        }
+        // La ventana responde ya; aplicar un ajuste puede tardar si otro programa no contesta.
+        self.publish();
+        if mic_block != self.cfg.mic_block {
+            self.guard_mics();
+        }
+        if self.cfg.auto && !self.on_hold() {
+            for k in self.active.clone() {
+                self.apply_volume(&k);
+            }
+        }
+        self.apply();
     }
 
     fn run_setup(&mut self, boot: bool, tell: bool) {
@@ -921,7 +950,7 @@ impl Engine {
         // Si la lista cambió mientras tanto, el usuario está en la app y ahí lo ve.
         let done = apps.iter().filter(|a| state(a).is_some()).count();
         if !bad.is_empty() {
-            shell::balloon(t!("Setup inicial terminó con pendientes"), &t!("Revisa en la app: {0}.", bad.join(", ")));
+            shell::balloon(t!("Algunos programas quedaron pendientes"), &t!("Revisa en la app: {0}.", bad.join(", ")));
         } else if done > 0 && done == apps.len() {
             shell::notice(&setup::ready(done), t!("Initial ya no moverá tus ventanas."));
         }
@@ -1121,7 +1150,15 @@ impl Engine {
                     Origin::Copy(id) => self.cfg.setup.layout(id).map(|l| l.apps.clone()).unwrap_or_default(),
                     Origin::Open => self.capture(),
                 };
+                // Sin copia, `save` le da los accesorios del activo.
+                let gear = match from {
+                    Origin::Copy(id) => self.cfg.setup.layout(id).and_then(|l| l.gear.clone()),
+                    _ => None,
+                };
                 if self.cfg.setup.add(&name, apps) {
+                    if let Some(l) = self.cfg.setup.others.last_mut() {
+                        l.gear = gear;
+                    }
                     self.save();
                 }
             }

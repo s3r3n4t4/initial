@@ -79,7 +79,7 @@ impl App {
             if released.is_some() {
                 let before = keys.get(at).cloned();
                 self.drag = None;
-                self.engine.edit(move |c| logic::move_to(c.list_mut(l), &key, before.as_deref()));
+                self.edit_seen(move |c| logic::move_to(c.list_mut(l), &key, before.as_deref()));
             }
         }
         if released.is_some() {
@@ -90,12 +90,14 @@ impl App {
     fn row(&mut self, ui: &mut Ui, s: &Snapshot, l: List, i: usize, key: &str, total: usize) -> (Rect, bool) {
         let Some(saved) = s.config.devices.get(key) else { return (Rect::NOTHING, false) };
         let live = s.device(key);
-        let in_use = match l {
-            List::Output => s.current[0].as_deref() == Some(key),
-            List::Input => s.current[1].as_deref() == Some(key),
-            List::Display => s.current[2].as_deref() == Some(key),
-            _ => false,
-        };
+        // En un setup que no está activo nada está en uso todavía.
+        let in_use = self.live
+            && match l {
+                List::Output => s.current[0].as_deref() == Some(key),
+                List::Input => s.current[1].as_deref() == Some(key),
+                List::Display => s.current[2].as_deref() == Some(key),
+                _ => false,
+            };
         let open = self.open.as_deref() == Some(key);
         let id = ui.scope_id().with(("fila", key));
 
@@ -109,7 +111,7 @@ impl App {
         let ink = if dim { MUTED } else { INK };
         let (by, g) = order_tools(ui, rect, Turn { id, i, total, name: saved.title(), moving, ink });
         if by != 0 {
-            self.engine.edit(shift(l, key.to_string(), by));
+            self.edit_seen(shift(l, key.to_string(), by));
         }
         if g.drag_started() {
             self.drag = Some(key.to_string());
@@ -233,8 +235,8 @@ impl App {
                         let level = self.draft.as_ref().map_or(v, |d| d.1) as u8;
                         if self.save_button(ui, &id, saved.volume != Some(level)) {
                             let k = owned.clone();
-                            self.engine.edit(move |c| set(c, &k, |d| d.volume = Some(level)));
-                            if live.is_some() {
+                            self.edit_seen(move |c| set(c, &k, |d| d.volume = Some(level)));
+                            if live.is_some() && self.live {
                                 self.engine.send(Cmd::ApplyVolume(owned.clone()));
                             }
                         }
@@ -242,7 +244,7 @@ impl App {
                             self.draft = None;
                             if saved.volume.is_some() {
                                 let k = owned.clone();
-                                self.engine.edit(move |c| set(c, &k, |d| d.volume = None));
+                                self.edit_seen(move |c| set(c, &k, |d| d.volume = None));
                             }
                         }
                     }
@@ -258,13 +260,13 @@ impl App {
                     None => {
                         if secondary(ui, t!("Crear con los ajustes actuales")).clicked() {
                             let (k, m) = (owned.clone(), s.mouse);
-                            self.engine.edit(move |c| set(c, &k, |d| d.mouse = Some(m)));
+                            self.edit_seen(move |c| set(c, &k, |d| d.mouse = Some(m)));
                         }
                     }
                     Some(_) => {
                         if secondary(ui, t!("Quitar perfil")).clicked() {
                             let k = owned.clone();
-                            self.engine.edit(move |c| set(c, &k, |d| d.mouse = None));
+                            self.edit_seen(move |c| set(c, &k, |d| d.mouse = None));
                         }
                     }
                 });
@@ -272,13 +274,13 @@ impl App {
                     explained(ui, t!("Velocidad del puntero"), t!("Qué tan rápido se mueve la flecha en la pantalla cuando mueves el mouse.\n\nMás alto: cruzas la pantalla con menos movimiento.\nMás bajo: tienes más precisión.\n\nLo normal en Windows es 10."), |ui| {
                         if let Some(v) = self.slider(ui, &format!("vel:{key}"), m.speed, 1..=20, t!(" de 20")) {
                             let k = owned.clone();
-                            self.engine.edit(move |c| set(c, &k, |d| d.mouse = Some(MouseProfile { speed: v, ..m })));
+                            self.edit_seen(move |c| set(c, &k, |d| d.mouse = Some(MouseProfile { speed: v, ..m })));
                         }
                     });
                     explained(ui, t!("Líneas por giro"), t!("Cuántas líneas avanza una página con cada paso de la rueda del mouse.\n\nMás alto: avanzas más rápido en páginas largas.\nMás bajo: te mueves con más precisión.\n\nLo normal en Windows es 3. Algunos programas y juegos usan su propia velocidad."), |ui| {
                         if let Some(v) = self.slider(ui, &format!("rueda:{key}"), m.scroll.min(20), 1..=20, "") {
                             let k = owned.clone();
-                            self.engine.edit(move |c| set(c, &k, |d| d.mouse = Some(MouseProfile { scroll: v, ..m })));
+                            self.edit_seen(move |c| set(c, &k, |d| d.mouse = Some(MouseProfile { scroll: v, ..m })));
                         }
                     });
                 }
@@ -295,7 +297,7 @@ impl App {
                     });
                     if pick != saved.layout {
                         let k = owned.clone();
-                        self.engine.edit(move |c| set(c, &k, |d| d.layout = pick));
+                        self.edit_seen(move |c| set(c, &k, |d| d.layout = pick));
                     }
                 });
             }
@@ -352,7 +354,7 @@ impl App {
         }
 
         // Cada acción lleva su etiqueta, igual que los demás ajustes.
-        if live.is_some() && !in_use && matches!(l, List::Output | List::Input | List::Display) {
+        if self.live && live.is_some() && !in_use && matches!(l, List::Output | List::Input | List::Display) {
             setting(ui, t!("Por esta vez"), |ui| {
                 let label = if l == List::Display { t!("Hacer principal ahora") } else { t!("Usar ahora") };
                 if secondary(ui, label).on_hover_text(t!("No cambia el orden de prioridad")).clicked() {

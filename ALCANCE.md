@@ -3,8 +3,10 @@
 Programa local para Windows con dos funciones: cómo arranca la PC y qué accesorios usa.
 Antes se llamaba Accesories Gateway.
 
-- **Initial Setup** ("Setup inicial" en el menú): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
+- **Initial Setup** ("Programas" en el menú): qué programas abren al iniciar sesión, en qué monitor, en qué posición y de qué tamaño.
 - **Initial Accesories** ("Accesorios" en el menú, que se abre y se cierra con sus secciones): qué accesorios están conectados, cuál se usa primero y con qué configuración.
+
+Un **setup** junta las dos: sus programas y sus accesorios. Se guardan hasta 3 y siempre hay uno activo. Arriba del menú se elige cuál se ve, y Programas y Accesorios muestran lo de ese; ahí mismo se activa, se le cambia el nombre o se elimina. Activar otro cambia todo a la vez, desde la ventana o con clic derecho en el ícono de la bandeja.
 
 Estado: 0.5.1, publicada. Las reglas de privacidad y seguridad de abajo aplican a las dos.
 
@@ -12,10 +14,15 @@ Idiomas: español, inglés, portugués, chino, alemán y francés, en Configurac
 
 ## Initial Setup
 
-- "Activar setup inicial", en Configuración, decide si abre los programas al iniciar sesión.
+- "Activar programas", en Configuración, decide si abre los programas al iniciar sesión.
 - Dibuja los monitores a escala, como están acomodados en Windows, y ahí se arrastra cada programa.
-- Guarda hasta 3 setups, cada uno con su nombre, sus programas y sus lugares. Siempre hay uno activo, que es el que abre al iniciar sesión. Se puede ver y editar otro sin activarlo. Uno nuevo empieza vacío, como copia de otro o con lo que está abierto.
+- Guarda hasta 3 setups, cada uno con su nombre, sus programas con sus lugares y sus accesorios: el orden de prioridad, los volúmenes, los perfiles de mouse y teclado y el bloqueo de micrófonos. El nombre que el usuario le pone a un accesorio, los drivers y el historial son los mismos en todos. Siempre hay uno activo, que es el que abre al iniciar sesión. Se puede ver y editar otro sin activarlo: lo que se cambia ahí se aplica cuando se activa. Uno nuevo empieza vacío, como copia de otro o con lo que está abierto; sus accesorios empiezan como los del activo o los del que copia.
+- Al pasar de una versión con accesorios compartidos, cada setup empieza con los accesorios de ese momento.
+- Un accesorio nuevo entra al final de la lista en todos los setups, y uno olvidado sale de todos.
 - Al activar otro con ventanas abiertas, pregunta primero si las cierra o las deja, y después abre las nuevas. Lo que está en los dos setups no se cierra, solo se mueve. Nunca cierra a la fuerza: si un programa pregunta por algo sin guardar, espera la respuesta, y si se cancela sigue activo el anterior. Initial no se cierra.
+- Al activar aplica los accesorios desde ya: quién va primero, el volumen fijado de lo que está conectado y el bloqueo de micrófonos. Lo elegido a mano era del setup anterior y deja de contar.
+- Un setup sin programas solo cambia los accesorios: no pregunta por las ventanas ni las toca, y avisa en la bandeja que ya está activo.
+- Si el cambio se pide desde la bandeja y hay que preguntar por las ventanas abiertas, la ventana de Initial pasa al frente con la pregunta.
 - Se cambia el tamaño desde las orillas. Se pega a bordes, mitades, tercios y otras ventanas.
 - Si el programa no permite cambiar su tamaño, solo se elige la posición. Se detecta al ver su ventana por primera vez.
 - Cada programa puede abrir normal, maximizado o minimizado. A uno minimizado también se le elige el tamaño, que es el que tendrá al restaurarlo. Uno agregado mientras está minimizado se guarda normal.

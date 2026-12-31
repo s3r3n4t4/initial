@@ -42,12 +42,16 @@ const ID_OPEN: usize = 1;
 const ID_AUTO: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_MIC: usize = 4;
+/// A partir de aquí, un setup por número.
+const ID_SETUP: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TrayAction {
     Open,
     ToggleAuto,
     ToggleMic,
+    /// Activar el setup con ese número.
+    Setup(u32),
     Quit,
 }
 
@@ -81,6 +85,8 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static AUTO: AtomicBool = AtomicBool::new(true);
 static MIC: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// Los setups con su nombre, y cuál está activo.
+static SETUPS: Mutex<(Vec<(u32, String)>, u32)> = Mutex::new((Vec::new(), 0));
 /// Avisos por mostrar. Van aquí y no dentro del mensaje: cualquier programa puede mandar uno falso.
 static NOTES: Mutex<VecDeque<Note>> = Mutex::new(VecDeque::new());
 /// Al iniciar sesión la barra puede tardar en aceptar el ícono: se insiste.
@@ -220,6 +226,20 @@ unsafe fn menu(hwnd: HWND) {
         let Ok(m) = CreatePopupMenu() else { return };
         let check = if AUTO.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(m, MF_STRING, ID_OPEN, &HSTRING::from(t!("Abrir")));
+        let (setups, active) = SETUPS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // Con uno solo no hay a cuál cambiar.
+        if setups.len() > 1 {
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            // Mientras abre o cierra programas no se empieza otro cambio.
+            let busy = if BUSY.load(Ordering::Relaxed) { MF_GRAYED } else { MF_ENABLED };
+            for (id, name) in &setups {
+                // En un menú, "&" subraya la letra que sigue.
+                let _ = AppendMenuW(m, MF_STRING | busy, ID_SETUP + *id as usize, &HSTRING::from(name.replace('&', "&&")));
+            }
+            let (first, last) = (setups[0].0, setups[setups.len() - 1].0);
+            let _ = CheckMenuRadioItem(m, ID_SETUP as u32 + first, ID_SETUP as u32 + last, ID_SETUP as u32 + active, MF_BYCOMMAND.0);
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        }
         let _ = AppendMenuW(m, MF_STRING | check, ID_AUTO, &HSTRING::from(t!("Activar accesorios")));
         let mic = MIC.load(Ordering::Relaxed);
         let _ = AppendMenuW(m, MF_STRING | if mic { MF_CHECKED } else { MF_UNCHECKED }, ID_MIC, &HSTRING::from(t!("Bloquear micrófonos")));
@@ -237,6 +257,7 @@ unsafe fn menu(hwnd: HWND) {
         ID_AUTO => run(TrayAction::ToggleAuto),
         ID_MIC => run(TrayAction::ToggleMic),
         ID_QUIT => run(TrayAction::Quit),
+        id if id >= ID_SETUP => run(TrayAction::Setup((id - ID_SETUP) as u32)),
         _ => {}
     }
 }
@@ -279,6 +300,18 @@ pub fn set_state(auto: bool, mic_block: bool) {
     AUTO.store(auto, Ordering::Relaxed);
     if MIC.swap(mic_block, Ordering::Relaxed) != mic_block {
         refresh_tip();
+    }
+}
+
+/// Los setups que ofrece el menú de la bandeja.
+pub fn set_setups(all: Vec<(u32, String)>, active: u32) {
+    *SETUPS.lock().unwrap_or_else(|e| e.into_inner()) = (all, active);
+}
+
+/// Trae la ventana de la app al frente.
+pub fn show() {
+    if let Some(h) = window() {
+        let _ = unsafe { PostMessageW(Some(h), MSG_SHOW, WPARAM(0), LPARAM(0)) };
     }
 }
 

@@ -157,8 +157,13 @@ impl Desk {
         self.selected.is_some()
     }
 
+    /// El setup que se ve: el elegido o, sin elegir, el activo.
+    pub(super) fn seen(&self, all: &setup::Setup) -> u32 {
+        self.view.filter(|v| all.layout(*v).is_some()).unwrap_or(all.active.id)
+    }
+
     /// Cambia el acomodo que se ve. Lo que estaba a medias era del otro.
-    fn see(&mut self, id: u32) {
+    pub(super) fn see(&mut self, id: u32) {
         self.view = Some(id);
         (self.selected, self.grab, self.pending, self.removed) = (None, None, None, None);
     }
@@ -282,8 +287,6 @@ impl App {
         let apps = &l.apps;
         dotted(ui, 30.0, |ui| {
             section(ui, t!("Tu Setup inicial de sistema"), t!("Arrastra cada programa a su lugar y usa sus orillas para cambiar el tamaño."));
-            self.layout_cards(ui, s, l);
-            ui.add_space(16.0);
             ui.horizontal(|ui| {
                 if primary(ui, t!("Agregar programa")).clicked() {
                     self.desk.picker = true;
@@ -324,9 +327,84 @@ impl App {
         self.picker(ui, s, l);
         self.replace_dialog(ui, l);
         self.clear_dialog(ui, l, active);
+    }
+
+    /// Lo que se puede pedir desde cualquier página: nombrar, eliminar y cambiar de setup.
+    pub(super) fn setup_dialogs(&mut self, ui: &mut Ui, s: &Snapshot) {
+        let all = &s.config.setup;
+        let l = all.layout(self.setup).unwrap_or(&all.active);
         self.naming_dialog(ui, s, l);
         self.delete_dialog(ui, s);
         self.switch_dialog(ui, s);
+    }
+
+    /// Arriba del menú: de qué setup son los programas y accesorios que se ven, y lo que se puede hacer con él.
+    pub(super) fn setup_picker(&mut self, ui: &mut Ui, s: &Snapshot) {
+        let all = &s.config.setup;
+        let Some(l) = all.layout(self.setup) else { return };
+        let (name, active) = (all.name(l), l.id == all.active.id);
+        // En la lista se ve cuál está activo; el elegido lo dice en la fila de abajo.
+        let label = |l: &Layout| if l.id == all.active.id { format!("{}  ·  {}", all.name(l), t!("Activo")) } else { all.name(l) };
+        let (mut pick, mut new) = (self.setup, false);
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 36.0;
+            let r = ComboBox::from_id_salt("setup").selected_text(&name).width(ui.available_width()).truncate().show_ui(ui, |ui| {
+                for l in all.layouts() {
+                    // Elegir cierra la lista, también con teclado o lector de pantalla.
+                    if ui.selectable_value(&mut pick, l.id, label(l)).clicked() {
+                        ui.close();
+                    }
+                }
+                if !all.full() {
+                    ui.separator();
+                    new = ui.selectable_label(false, t!("Nuevo setup")).on_hover_text(t!("Puedes tener hasta {0}, con uno activo", LAYOUTS)).clicked();
+                    if new {
+                        ui.close();
+                    }
+                }
+            });
+            // Como botón: así un lector de pantalla puede abrirlo, y dice cuál está elegido.
+            r.response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+        });
+        if pick != self.setup {
+            self.desk.see(pick);
+            // La fila abierta era del otro setup.
+            (self.open, self.draft) = (None, None);
+        }
+        if new {
+            self.desk.naming = Some(Naming { of: None, text: String::new(), origin: Origin::default() });
+        }
+
+        // Su estado a la izquierda; a la derecha, cambiarle el nombre y eliminarlo.
+        ui.add_space(4.0);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+        let c = row.center().y;
+        let bin = Rect::from_center_size(pos2(row.right() - TOOL.x / 2.0, c), TOOL);
+        let pen = bin.translate(vec2(-TOOL.x - 6.0, 0.0));
+        if active {
+            let p = ui.painter();
+            p.circle_filled(pos2(row.left() + 18.0, c), 4.0, ACCENT);
+            p.text(pos2(row.left() + 30.0, c), Align2::LEFT_CENTER, t!("Activo"), font(W::Medium, 14.0), ACCENT);
+        } else {
+            let busy = s.running || s.switching.is_some();
+            let hit = ui
+                .scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(row.min, pos2(pen.left() - 8.0, row.bottom()))).layout(eframe::egui::Layout::left_to_right(Align::Center)), |ui| {
+                    ui.spacing_mut().interact_size.y = 26.0;
+                    let about = t!("No está activo. Lo que cambies aquí se aplica cuando lo actives.");
+                    ui.add_enabled_ui(!busy, |ui| accent(ui, t!("Activar")).on_hover_text(about).on_disabled_hover_text(t!("Espera a que termine el cambio de ahora"))).inner.clicked()
+                })
+                .inner;
+            if hit {
+                self.engine.send(Cmd::Activate(l.id));
+            }
+        }
+        if pencil(ui, pen, Id::unique(("renombrar", l.id)), &t!("Cambiar el nombre de {0}", name), t!("Cambiar nombre")) {
+            self.desk.naming = Some(Naming { of: Some(l.id), text: name.clone(), origin: Origin::default() });
+        }
+        let tip = if active { t!("Es el activo. Activa otro antes de eliminarlo.") } else if s.arriving(l.id) { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar setup") };
+        if trash(ui, bin, Id::unique(("eliminar acomodo", l.id)), !active && !s.arriving(l.id), &t!("Eliminar {0}", name), tip) {
+            self.desk.confirm_delete = Some(l.id);
+        }
     }
 
     fn canvas(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout) {
@@ -793,93 +871,6 @@ impl App {
         }
     }
 
-    /// Los acomodos guardados, uno junto al otro, y dónde crear otro mientras quepa.
-    fn layout_cards(&mut self, ui: &mut Ui, s: &Snapshot, seen: &Layout) {
-        const GAP: f32 = 12.0;
-        let all = &s.config.setup;
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
-        let wide = (row.width() - GAP * (LAYOUTS - 1) as f32) / LAYOUTS as f32;
-        let at = |i: usize| Rect::from_min_size(row.min + vec2((wide + GAP) * i as f32, 0.0), vec2(wide, row.height()));
-        for (i, l) in all.layouts().into_iter().enumerate() {
-            self.layout_card(ui, s, l, at(i), l.id == seen.id);
-        }
-        if all.full() {
-            return;
-        }
-        let label = t!("Nuevo setup");
-        let rect = at(all.others.len() + 1);
-        let r = ui.interact(rect, Id::unique("nuevo acomodo"), Sense::click());
-        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
-        let p = ui.painter();
-        p.rect(rect, 12, if r.hovered() { SURFACE } else { BG }, Stroke::new(1.0, LINE), StrokeKind::Inside);
-        let g = line(p, label, font(W::Medium, 15.0), INK, 0.0, wide - 60.0);
-        let from = rect.center() - vec2(g.size().x + 22.0, 0.0) / 2.0;
-        for d in [vec2(5.5, 0.0), vec2(0.0, 5.5)] {
-            p.line_segment([from + vec2(6.0, 0.0) - d, from + vec2(6.0, 0.0) + d], Stroke::new(1.6, INK));
-        }
-        put(p, from + vec2(22.0, -g.size().y / 2.0), g);
-        focus_ring(ui, &r, rect, 12);
-        if r.on_hover_text(t!("Puedes tener hasta {0}, con uno activo", LAYOUTS)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            self.desk.naming = Some(Naming { of: None, text: String::new(), origin: Origin::default() });
-        }
-    }
-
-    /// Un acomodo: al tocarlo se ve y se edita; su botón lo activa.
-    fn layout_card(&mut self, ui: &mut Ui, s: &Snapshot, l: &Layout, rect: Rect, seen: bool) {
-        let all = &s.config.setup;
-        let (name, active) = (all.name(l), l.id == all.active.id);
-        let r = ui.interact(rect, Id::unique(("acomodo", l.id)), Sense::click());
-        r.widget_info(|| WidgetInfo::selected(Role::Button, true, seen, &name));
-        let p = ui.painter();
-        p.rect(rect, 12, if r.hovered() && !seen { SURFACE } else { BG }, Stroke::new(if seen { 2.0 } else { 1.0 }, if seen { ACCENT } else { LINE }), StrokeKind::Inside);
-        let x = rect.left() + 16.0;
-        let tools = rect.right() - 12.0 - TOOL.x * 2.0 - 6.0;
-        let g = line(p, &name, font(W::Semi, 15.5), INK, -0.3, tools - x - 8.0);
-        let cut = g.elided;
-        put(p, pos2(x, rect.top() + 27.0 - g.size().y / 2.0), g);
-        let count = match l.apps.len() {
-            0 => t!("Sin programas").to_string(),
-            1 => t!("1 programa").to_string(),
-            n => t!("{0} programas", n),
-        };
-        let low = rect.bottom() - 25.0;
-        let g = line(p, &count, font(W::Regular, 14.0), MUTED, 0.0, rect.width() / 2.0);
-        put(p, pos2(x, low - g.size().y / 2.0), g);
-        focus_ring(ui, &r, rect, 12);
-        if cut { r.clone().on_hover_text(&name) } else { r.clone() }.on_hover_cursor(CursorIcon::PointingHand);
-        if r.clicked() && !seen {
-            self.desk.see(l.id);
-        }
-
-        let top = rect.top() + 26.0;
-        let pen = Rect::from_center_size(pos2(tools + TOOL.x / 2.0, top), TOOL);
-        if pencil(ui, pen, Id::unique(("renombrar", l.id)), &t!("Cambiar el nombre de {0}", name), t!("Cambiar nombre")) {
-            self.desk.naming = Some(Naming { of: Some(l.id), text: name.clone(), origin: Origin::default() });
-        }
-        let bin = pen.translate(vec2(TOOL.x + 6.0, 0.0));
-        let busy = s.arriving(l.id);
-        let tip = if active { t!("Es el activo. Activa otro antes de eliminarlo.") } else if busy { t!("Espera a que termine el cambio de ahora") } else { t!("Eliminar setup") };
-        if trash(ui, bin, Id::unique(("eliminar acomodo", l.id)), !active && !busy, &t!("Eliminar {0}", name), tip) {
-            self.desk.confirm_delete = Some(l.id);
-        }
-
-        let right = pos2(rect.right() - 12.0, low);
-        if active {
-            let p = ui.painter();
-            let g = line(p, t!("Activo"), font(W::Medium, 14.0), ACCENT, 0.0, rect.width() / 2.0);
-            let from = right - vec2(g.size().x, g.size().y / 2.0);
-            p.circle_filled(pos2(from.x - 10.0, low), 4.0, ACCENT);
-            put(p, from, g);
-        } else {
-            let busy = s.running || s.switching.is_some();
-            let off = if l.apps.is_empty() { Some(t!("Agrégale un programa primero")) } else if busy { Some(t!("Espera a que termine el cambio de ahora")) } else { None };
-            if mini(ui, right, Id::unique(("activar", l.id)), t!("Activar"), off) {
-                self.engine.send(Cmd::Activate(l.id));
-                self.desk.see(l.id);
-            }
-        }
-    }
-
     fn naming_dialog(&mut self, ui: &mut Ui, s: &Snapshot, seen: &Layout) {
         let Some(mut n) = self.desk.naming.take() else { return };
         let all = &s.config.setup;
@@ -956,7 +947,7 @@ impl App {
             ui.set_width(430.0);
             ui.spacing_mut().item_spacing.y = 12.0;
             heading(ui, &t!("¿Eliminar {0}?", all.name(l)), 26.0, INK);
-            text(ui, t!("Se borra el setup con los lugares de sus programas, y no se puede recuperar. Los programas siguen instalados en tu PC."), W::Regular, 15.0, BODY);
+            text(ui, t!("Se borra el setup con los lugares de sus programas y sus ajustes de accesorios, y no se puede recuperar. Los programas siguen instalados en tu PC."), W::Regular, 15.0, BODY);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if danger(ui, t!("Sí, eliminar")).clicked() {

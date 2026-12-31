@@ -264,6 +264,132 @@ impl Config {
     pub fn title(&self, key: &str) -> String {
         self.devices.get(key).map(|d| d.title().to_string()).unwrap_or_else(|| key.to_string())
     }
+
+    /// Los accesorios del setup activo, como se guardan en uno que no lo está.
+    pub fn gear(&self) -> Gear {
+        let tune = |s: &Saved| Tune { volume: s.volume, mouse: s.mouse, layout: s.layout };
+        Gear {
+            output: self.output.clone(),
+            input: self.input.clone(),
+            display: self.display.clone(),
+            mouse: self.mouse.clone(),
+            keyboard: self.keyboard.clone(),
+            tuned: self.devices.iter().map(|(k, s)| (k.clone(), tune(s))).filter(|(_, t)| *t != Tune::default()).collect(),
+            mic_block: self.mic_block,
+        }
+    }
+
+    fn wear(&mut self, g: Gear) {
+        (self.output, self.input, self.display, self.mouse, self.keyboard, self.mic_block) = (g.output, g.input, g.display, g.mouse, g.keyboard, g.mic_block);
+        for (k, s) in &mut self.devices {
+            let t = g.tuned.get(k).cloned().unwrap_or_default();
+            (s.volume, s.mouse, s.layout) = (t.volume, t.mouse, t.layout);
+        }
+    }
+
+    /// Activa otro setup, con sus programas y sus accesorios. El que estaba activo se queda guardado.
+    pub fn activate(&mut self, id: u32) -> bool {
+        let (mine, home) = (self.gear(), self.setup.active.id);
+        if !self.setup.activate(id) {
+            return false;
+        }
+        let theirs = self.setup.active.gear.take();
+        if let Some(l) = self.setup.others.iter_mut().find(|l| l.id == home) {
+            l.gear = Some(mine);
+        }
+        // Uno que nunca guardó los suyos se queda con los de ahora.
+        if let Some(g) = theirs {
+            self.wear(g);
+        }
+        true
+    }
+
+    /// Cambia los accesorios del setup `id` sin activarlo. Si ya no existe, no cambia nada.
+    pub fn edit_as(&mut self, id: u32, f: impl FnOnce(&mut Config)) {
+        let home = self.setup.active.id;
+        if id == home {
+            f(self);
+        } else if self.activate(id) {
+            f(self);
+            self.activate(home);
+        }
+    }
+
+    /// La configuración como quedaría con el setup `id` activo.
+    pub fn seen_as(&self, id: u32) -> Config {
+        let mut c = self.clone();
+        c.activate(id);
+        c
+    }
+
+    /// Cada setup guarda sus accesorios, y todos conocen los mismos que el activo.
+    pub fn tidy_gear(&mut self) {
+        let mine = self.gear();
+        for l in &mut self.setup.others {
+            // El que viene de una versión con accesorios compartidos empieza con los de ahora.
+            let g = l.gear.get_or_insert_with(|| mine.clone());
+            for (list, now) in g.lists_mut().into_iter().zip(mine.lists()) {
+                list.retain(|k| now.contains(k));
+                list.dedup();
+                // Al final: lo nuevo no cambia por dónde se escucha ni se habla en ningún setup.
+                for k in now {
+                    if !list.contains(k) {
+                        list.push(k.clone());
+                    }
+                }
+            }
+            g.tuned.retain(|k, _| self.devices.contains_key(k));
+        }
+        self.setup.active.gear = None;
+    }
+
+    /// Un accesorio cambió de clave: los demás setups lo siguen teniendo en su lugar y con sus ajustes.
+    pub fn rekey(&mut self, old: &str, new: &str) {
+        for g in self.setup.others.iter_mut().filter_map(|l| l.gear.as_mut()) {
+            for k in g.lists_mut().into_iter().flatten().filter(|k| k.as_str() == old) {
+                *k = new.to_string();
+            }
+            if let Some(t) = g.tuned.remove(old) {
+                g.tuned.insert(new.to_string(), t);
+            }
+        }
+    }
+}
+
+/// Lo que cada setup decide de un accesorio.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tune {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mouse: Option<MouseProfile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<u64>,
+}
+
+/// Los accesorios de un setup que no está activo: su orden, sus ajustes y el bloqueo de micrófonos.
+/// Los del activo van en `Config`, donde han estado siempre.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gear {
+    pub output: Vec<String>,
+    pub input: Vec<String>,
+    pub display: Vec<String>,
+    pub mouse: Vec<String>,
+    pub keyboard: Vec<String>,
+    /// Solo los accesorios que tienen algún ajuste.
+    pub tuned: BTreeMap<String, Tune>,
+    pub mic_block: bool,
+}
+
+impl Gear {
+    pub fn lists(&self) -> [&Vec<String>; 5] {
+        [&self.output, &self.input, &self.display, &self.mouse, &self.keyboard]
+    }
+    pub fn lists_mut(&mut self) -> [&mut Vec<String>; 5] {
+        [&mut self.output, &mut self.input, &mut self.display, &mut self.mouse, &mut self.keyboard]
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -353,5 +479,100 @@ mod tests {
         // Escribir el mismo nombre no lo repite.
         d.alias = Some("1000X".into());
         assert_eq!(d.factory(), None);
+    }
+
+    fn speaker(key: &str) -> Saved {
+        Saved::new(&Device { key: key.into(), sys_id: String::new(), name: key.into(), kind: Kind::Speakers, conn: Conn::Usb, detail: String::new(), battery: None, driver: None, hw_ids: vec![] })
+    }
+
+    /// Dos bocinas y dos setups; el segundo viene de una versión con accesorios compartidos.
+    fn two_setups() -> Config {
+        let mut c = Config::default();
+        for k in ["a", "b"] {
+            c.output.push(k.into());
+            c.devices.insert(k.into(), speaker(k));
+        }
+        c.setup.others.push(crate::setup::Layout { id: 1, ..Default::default() });
+        c.tidy_gear();
+        c
+    }
+
+    fn heard(c: &Config) -> (Vec<&str>, bool, Option<u8>) {
+        (c.output.iter().map(String::as_str).collect(), c.mic_block, c.devices["a"].volume)
+    }
+
+    #[test]
+    fn a_setup_from_before_starts_with_the_accessories_of_today() {
+        let c = two_setups();
+        assert_eq!(c.setup.others[0].gear, Some(c.gear()));
+        assert_eq!(c.setup.active.gear, None);
+    }
+
+    #[test]
+    fn each_setup_keeps_its_own_accessories() {
+        let mut c = two_setups();
+        c.edit_as(1, |c| {
+            c.output.reverse();
+            c.mic_block = true;
+            c.devices.get_mut("a").unwrap().volume = Some(30);
+        });
+        // Editar uno que no está activo no toca al activo.
+        assert_eq!(heard(&c), (vec!["a", "b"], false, None));
+        assert_eq!(heard(&c.seen_as(1)), (vec!["b", "a"], true, Some(30)));
+        let home = c.clone();
+        assert!(c.activate(1));
+        assert_eq!((c.setup.active.id, heard(&c)), (1, (vec!["b", "a"], true, Some(30))));
+        // Y de regreso todo queda como estaba.
+        assert!(c.activate(0) && !c.activate(0));
+        assert_eq!(c, home);
+    }
+
+    #[test]
+    fn a_setup_that_is_gone_is_not_edited_through_the_active_one() {
+        let mut c = two_setups();
+        let before = c.clone();
+        c.edit_as(7, |c| c.mic_block = true);
+        assert_eq!(c, before);
+    }
+
+    #[test]
+    fn every_setup_knows_the_same_accessories() {
+        let mut c = two_setups();
+        c.edit_as(1, |c| {
+            c.output.reverse();
+            c.devices.get_mut("a").unwrap().volume = Some(30);
+        });
+        // Llega uno nuevo, que el activo pone primero, y se olvida otro.
+        c.output = vec!["new".into(), "b".into()];
+        c.devices.insert("new".into(), speaker("new"));
+        c.devices.remove("a");
+        c.tidy_gear();
+        let g = c.setup.others[0].gear.as_ref().unwrap();
+        // En los demás lo nuevo va al final, y de lo olvidado no queda nada.
+        assert_eq!((g.output.clone(), g.tuned.len()), (vec!["b".to_string(), "new".into()], 0));
+    }
+
+    #[test]
+    fn an_accessory_that_changes_its_key_keeps_its_place_in_every_setup() {
+        let mut c = two_setups();
+        c.edit_as(1, |c| {
+            c.output.reverse();
+            c.devices.get_mut("b").unwrap().volume = Some(55);
+        });
+        c.rekey("b", "b2");
+        let g = c.setup.others[0].gear.as_ref().unwrap();
+        assert_eq!((g.output.clone(), g.tuned["b2"].volume), (vec!["b2".to_string(), "a".into()], Some(55)));
+    }
+
+    #[test]
+    fn the_file_of_one_setup_reads_the_same_as_before() {
+        // Lo que guardaba la 1.0.0, con un segundo setup sin accesorios propios.
+        let old = r#"{"output":["a","b"],"mic_block":true,"setup":{"on":true,"id":0,"name":"","apps":[],"others":[{"id":1,"name":"Juego","apps":[]}]}}"#;
+        let mut c: Config = serde_json::from_str(old).unwrap();
+        c.tidy_gear();
+        assert_eq!((c.output.len(), c.mic_block, c.setup.others[0].gear.as_ref().map(|g| (g.output.len(), g.mic_block))), (2, true, Some((2, true))));
+        // El activo sigue al nivel de siempre: una versión anterior lo lee igual.
+        let v: serde_json::Value = serde_json::to_value(&c).unwrap();
+        assert!(v["setup"].get("gear").is_none() && v["output"].is_array() && v["setup"]["others"][0]["gear"]["output"].is_array());
     }
 }

@@ -24,19 +24,24 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE."#;
 
-/// Texto de la licencia que se elige: con doble licencia, la MIT, que es la más corta.
-fn license(dir: &Path) -> Option<String> {
+/// Texto de la licencia que se elige: con doble licencia, la MIT, que es la más corta, y nunca la GPL.
+/// Si el paquete pide cumplir varias a la vez ("AND"), van todas.
+fn license(dir: &Path, kind: &str) -> Option<String> {
     let mut found: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|f| f.path()).filter(|p| p.is_file()).collect();
     found.retain(|p| {
         let n = p.file_name().unwrap_or_default().to_string_lossy().to_uppercase();
-        ["LICENSE", "LICENCE", "COPYING", "UNLICENSE"].iter().any(|w| n.starts_with(w)) && !n.ends_with(".SPDX")
+        ["LICENSE", "LICENCE", "COPYING", "UNLICENSE"].iter().any(|w| n.starts_with(w)) && !n.ends_with(".SPDX") && !n.contains("GPL")
     });
     found.sort_by_key(|p| {
         let n = p.file_name().unwrap_or_default().to_string_lossy().to_uppercase();
         (!n.contains("MIT"), n.contains("APACHE"), n)
     });
-    let text = String::from_utf8_lossy(&std::fs::read(found.first()?).ok()?).replace('\r', "");
-    Some(text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string())
+    found.truncate(if kind.contains(" AND ") { found.len() } else { 1 });
+    let texts: Vec<_> = found.iter().filter_map(|p| std::fs::read(p).ok()).map(|b| {
+        let text = String::from_utf8_lossy(&b).replace('\r', "");
+        text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string()
+    }).collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n\n"))
 }
 
 fn main() {
@@ -67,8 +72,8 @@ fn main() {
         }
         let title = format!("{} {} ({})", p["name"].as_str().unwrap(), p["version"].as_str().unwrap(), p["license"].as_str().unwrap_or("sin dato"));
         let dir = Path::new(p["manifest_path"].as_str().unwrap()).parent().unwrap();
-        let text = license(dir).unwrap_or_else(|| {
-            let kind = p["license"].as_str().unwrap_or_default();
+        let kind = p["license"].as_str().unwrap_or_default();
+        let text = license(dir, kind).unwrap_or_else(|| {
             let authors: Vec<_> = p["authors"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
             let who = if authors.is_empty() { format!("Los autores de {}", p["name"].as_str().unwrap()) } else { authors.join(", ") };
             assert!(kind.contains("MIT") || kind.contains("Apache-2.0"), "revisar a mano: {title}");
@@ -88,6 +93,7 @@ fn main() {
     for (who, text) in all {
         doc += &format!("\n{line}\n{}\n{line}\n\n{text}\n", who.join("\n"));
     }
+    assert!(!doc.contains("GNU GENERAL PUBLIC LICENSE"), "hay una licencia GPL: revisar a mano");
     assert!(doc.contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"), "falta el texto de Apache 2.0");
     std::fs::write("assets/licencias.txt", &doc).unwrap();
     println!("{n} bibliotecas, {} KB", doc.len() / 1024);
