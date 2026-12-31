@@ -301,7 +301,7 @@ impl App {
                     }
                 });
             }
-            List::Display => {}
+            List::Display => self.screen_settings(ui, s, key, saved),
         }
 
         if live.is_some() && l == List::Output {
@@ -440,6 +440,107 @@ fn shift(l: List, key: String, by: isize) -> impl FnOnce(&mut Config) + Send + '
     }
 }
 
+impl App {
+    /// Resolución, frecuencia y giro de un monitor, y si el setup los deja fijados.
+    fn screen_settings(&mut self, ui: &mut Ui, s: &Snapshot, key: &str, saved: &Saved) {
+        let now = s.screens.get(key).copied();
+        // En el setup activo se parte de lo que se ve; en otro, de lo que tiene fijado.
+        let Some(m) = (if self.live { now.or(saved.screen) } else { saved.screen.or(now) }) else { return };
+        let owned = key.to_string();
+        let fix = t!("Initial pone así este monitor al conectarlo, al despertar la PC y al activar este setup.");
+        let Some(modes) = s.modes.get(key).filter(|l| !l.is_empty() && (now.is_some() || !self.live)) else {
+            // Sin conectar no se sabe qué acepta: solo se ve lo fijado.
+            setting(ui, t!("Resolución"), |ui| {
+                muted(ui, format!("{}, {} Hz, {}", m.size(), m.hz, Screen::turn_name(m.turn)));
+            });
+            explained(ui, t!("Al conectar"), fix, |ui| {
+                if secondary(ui, t!("Dejar de fijar")).clicked() {
+                    self.edit_seen(move |c| set(c, &owned, |d| d.screen = None));
+                }
+            });
+            return;
+        };
+        let mut pick = m;
+        // Con nombre: así un lector de pantalla dice qué lista es y puede abrirla.
+        let named = |r: Response, what: &str, now: &str| r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{what}: {now}")));
+        setting(ui, t!("Resolución"), |ui| {
+            let r = ComboBox::from_id_salt("res").selected_text(m.size()).width(220.0).show_ui(ui, |ui| {
+                let mut last = (0, 0);
+                for o in modes.iter() {
+                    if (o.w, o.h) != last {
+                        last = (o.w, o.h);
+                        if ui.selectable_label((m.w, m.h) == last, o.size()).clicked() {
+                            (pick.w, pick.h) = last;
+                            ui.close();
+                        }
+                    }
+                }
+            });
+            named(r.response, t!("Resolución"), &m.size());
+        });
+        setting(ui, t!("Frecuencia"), |ui| {
+            let r = ComboBox::from_id_salt("hz").selected_text(format!("{} Hz", m.hz)).width(220.0).show_ui(ui, |ui| {
+                for o in modes.iter().filter(|o| (o.w, o.h) == (m.w, m.h)) {
+                    if ui.selectable_value(&mut pick.hz, o.hz, format!("{} Hz", o.hz)).clicked() {
+                        ui.close();
+                    }
+                }
+            });
+            named(r.response, t!("Frecuencia"), &format!("{} Hz", m.hz));
+        });
+        setting(ui, t!("Orientación"), |ui| {
+            let r = ComboBox::from_id_salt("giro").selected_text(Screen::turn_name(m.turn)).width(220.0).show_ui(ui, |ui| {
+                for turn in 0..4 {
+                    if ui.selectable_value(&mut pick.turn, turn, Screen::turn_name(turn)).clicked() {
+                        ui.close();
+                    }
+                }
+            });
+            named(r.response, t!("Orientación"), Screen::turn_name(m.turn));
+        });
+        // Otro tamaño puede no tener la misma frecuencia: se queda la más cercana.
+        let to = (pick != m).then(|| logic::nearest(modes, pick)).flatten();
+        let mut fixed = saved.screen.is_some();
+        explained(ui, t!("Al conectar"), fix, |ui| {
+            let label = if fixed { t!("Dejar de fijar") } else { t!("Fijar como está") };
+            if secondary(ui, label).clicked() {
+                fixed = !fixed;
+            }
+        });
+        let k = owned.clone();
+        match (to, fixed, saved.screen.is_some()) {
+            // En el setup activo se ve de una vez, y queda fijado si se conserva.
+            (Some(to), ..) if self.live => self.engine.send(Cmd::Screen(owned, to)),
+            (Some(to), ..) => self.edit_seen(move |c| set(c, &k, |d| d.screen = Some(to))),
+            (None, true, false) => self.edit_seen(move |c| set(c, &k, |d| d.screen = Some(m))),
+            (None, false, true) => self.edit_seen(move |c| set(c, &k, |d| d.screen = None)),
+            _ => {}
+        }
+    }
+
+    /// Tras cambiar una pantalla: si nadie dice que se ve bien, regresa sola a como estaba.
+    pub(super) fn screen_dialog(&mut self, ui: &mut Ui, s: &Snapshot) {
+        let Some(c) = &s.screen_check else { return };
+        let left = c.until.saturating_duration_since(std::time::Instant::now()).as_secs() + 1;
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        Modal::new(Id::unique("pantalla")).frame(Frame::window(ui.style()).inner_margin(28.0)).show(ui.ctx(), |ui| {
+            ui.set_width(430.0);
+            ui.spacing_mut().item_spacing.y = 12.0;
+            heading(ui, &t!("¿Se ve bien {0}?", s.config.title(&c.key)), 26.0, INK);
+            text(ui, t!("Si no respondes, en {0} s regresa a como estaba.", left), W::Regular, 15.0, BODY);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if primary(ui, t!("Conservar")).clicked() {
+                    self.engine.send(Cmd::KeepScreen(true));
+                }
+                if secondary(ui, t!("Regresar")).clicked() {
+                    self.engine.send(Cmd::KeepScreen(false));
+                }
+            });
+        });
+    }
+}
+
 pub(super) fn setting(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     explained(ui, label, "", add);
 }
@@ -475,6 +576,9 @@ fn facts(saved: &Saved, live: Option<&Device>) -> String {
     }
     if let Some(v) = saved.start_volume() {
         out.push(t!("Inicia al {0} %", v));
+    }
+    if let Some(m) = saved.screen {
+        out.push(t!("Fijado en {0}", m.size()));
     }
     if let Some(m) = saved.mouse {
         out.push(t!("Velocidad {0}, rueda {1}", m.speed, m.scroll));

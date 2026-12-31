@@ -113,6 +113,9 @@ pub struct Saved {
     pub mouse: Option<MouseProfile>,
     #[serde(default)]
     pub layout: Option<u64>,
+    /// Cómo debe verse este monitor: se le pone al conectarlo, al despertar la PC y al activar el setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
     #[serde(default)]
     pub driver: Option<Driver>,
     /// Lo recordaba Windows, pero la app todavía no lo ha visto conectado.
@@ -141,6 +144,7 @@ impl Saved {
             fixed_volume: false,
             mouse: None,
             layout: None,
+            screen: None,
             driver: d.driver.clone(),
             past: false,
             seen: None,
@@ -267,7 +271,7 @@ impl Config {
 
     /// Los accesorios del setup activo, como se guardan en uno que no lo está.
     pub fn gear(&self) -> Gear {
-        let tune = |s: &Saved| Tune { volume: s.volume, mouse: s.mouse, layout: s.layout };
+        let tune = |s: &Saved| Tune { volume: s.volume, mouse: s.mouse, layout: s.layout, screen: s.screen };
         Gear {
             output: self.output.clone(),
             input: self.input.clone(),
@@ -283,7 +287,7 @@ impl Config {
         (self.output, self.input, self.display, self.mouse, self.keyboard, self.mic_block) = (g.output, g.input, g.display, g.mouse, g.keyboard, g.mic_block);
         for (k, s) in &mut self.devices {
             let t = g.tuned.get(k).cloned().unwrap_or_default();
-            (s.volume, s.mouse, s.layout) = (t.volume, t.mouse, t.layout);
+            (s.volume, s.mouse, s.layout, s.screen) = (t.volume, t.mouse, t.layout, t.screen);
         }
     }
 
@@ -366,6 +370,46 @@ pub struct Tune {
     pub mouse: Option<MouseProfile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
+}
+
+/// Resolución, frecuencia y giro de un monitor. El tamaño es el del panel sin girar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Screen {
+    pub w: u32,
+    pub h: u32,
+    pub hz: u32,
+    /// Cuartos de vuelta, como los cuenta Windows: 0 horizontal, 1 vertical, 2 y 3 los mismos volteados.
+    #[serde(default)]
+    pub turn: u8,
+}
+
+impl Screen {
+    /// "3840 × 2160, 240 Hz".
+    pub fn size(&self) -> String {
+        format!("{} × {}", self.w, self.h)
+    }
+
+    /// El tamaño como se ve en el escritorio: de pie, el ancho y el alto se cambian.
+    pub fn seen(&self) -> (u32, u32) {
+        if self.turn % 2 == 1 { (self.h, self.w) } else { (self.w, self.h) }
+    }
+
+    pub fn turn_name(turn: u8) -> &'static str {
+        match turn % 4 {
+            0 => t!("Horizontal"),
+            1 => t!("Vertical"),
+            2 => t!("Horizontal, volteada"),
+            _ => t!("Vertical, volteada"),
+        }
+    }
+}
+
+/// La pantalla que pone la tarjeta de video cuando no logra leer los datos de un monitor.
+/// No es un accesorio: desaparece cuando el monitor de verdad vuelve a reconocerse.
+pub fn stand_in(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case("NV-Failsafe")
 }
 
 /// Los accesorios de un setup que no está activo: su orden, sus ajustes y el bloqueo de micrófonos.
@@ -469,6 +513,7 @@ mod tests {
             fixed_volume: false,
             mouse: None,
             layout: None,
+            screen: None,
             driver: None,
             past: false,
             seen: None,
@@ -525,6 +570,26 @@ mod tests {
         // Y de regreso todo queda como estaba.
         assert!(c.activate(0) && !c.activate(0));
         assert_eq!(c, home);
+    }
+
+    #[test]
+    fn each_setup_keeps_how_its_monitors_look() {
+        let mut c = two_setups();
+        let tall = Screen { w: 3840, h: 2160, hz: 240, turn: 1 };
+        c.edit_as(1, |c| c.devices.get_mut("a").unwrap().screen = Some(tall));
+        assert_eq!(c.devices["a"].screen, None);
+        assert!(c.activate(1));
+        assert_eq!(c.devices["a"].screen, Some(tall));
+        assert!(c.activate(0));
+        assert_eq!(c.devices["a"].screen, None);
+        // De pie, el escritorio lo ve con el ancho y el alto cambiados.
+        assert_eq!((tall.seen(), Screen { turn: 2, ..tall }.seen(), tall.size().as_str()), ((2160, 3840), (3840, 2160), "3840 × 2160"));
+    }
+
+    #[test]
+    fn the_stand_in_of_the_graphics_card_is_not_a_monitor() {
+        assert!(stand_in("NV-Failsafe") && stand_in(" nv-failsafe "));
+        assert!(!stand_in("Odyssey G80SD") && !stand_in(""));
     }
 
     #[test]

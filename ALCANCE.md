@@ -84,6 +84,14 @@ Unas bocinas, audífonos o un micrófono nuevos quedan al final de su lista: con
 - Si el usuario cambia de dispositivo a mano, se respeta hasta que lo desconecte o conecte otro que vaya primero en esa lista.
 - Al conectar un dock, la app espera a que aparezcan todos sus accesorios antes de decidir.
 
+### Resolución y orientación de los monitores
+
+- La fila de cada monitor conectado muestra su resolución, su frecuencia y su orientación, y deja cambiarlas. Solo ofrece lo que Windows dice que ese monitor acepta.
+- Un cambio se ve de inmediato y pregunta si se ve bien: sin respuesta en 15 segundos, regresa solo a como estaba.
+- Lo que se cambia queda fijado en el setup, y "Fijar como está" fija lo de ahora sin cambiar nada. Initial lo vuelve a poner al conectar el monitor, al despertar la PC, al iniciar y al activar el setup. "Dejar de fijar" lo suelta. Lo fijado es de cada setup.
+- Si con otro cable el monitor no ofrece la misma frecuencia, usa la más cercana de ese tamaño. Si no ofrece ese tamaño, no cambia nada.
+- La pantalla de respaldo que pone la tarjeta de video cuando no logra leer los datos de un monitor ("NV-Failsafe", de NVIDIA) no se agrega como monitor: Initial avisa en la bandeja y en Monitores, dice qué hacer, y cuando el monitor de verdad vuelve le pone lo fijado. Initial no puede hacer que la tarjeta lo vuelva a leer.
+
 ### Privacidad y seguridad
 
 - Todo el funcionamiento es local.
@@ -140,6 +148,8 @@ Activa mientras la app esté abierta, como complemento de Microsoft Defender. Av
 
 - Conectar y desconectar audífonos, un dock y un teclado nuevo.
 - Cambiar la salida de audio y la pantalla principal.
+- Cambiar la resolución y girar un monitor desde Initial (se probó cambiar la frecuencia y el regreso automático), y lo fijado al despertar la PC.
+- La pantalla de respaldo de NVIDIA: se reconoce por su nombre, pero no se ha podido repetir el fallo para verlo en vivo.
 - Cambiar la distribución del teclado, iniciar con Windows y "Buscar ahora".
 - Todo lo anterior en una laptop.
 

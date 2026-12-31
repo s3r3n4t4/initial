@@ -85,6 +85,8 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static AUTO: AtomicBool = AtomicBool::new(true);
 static MIC: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// La PC acaba de despertar: los monitores pueden haber vuelto de otra forma.
+static WOKE: AtomicBool = AtomicBool::new(false);
 /// Los setups con su nombre, y cuál está activo.
 static SETUPS: Mutex<(Vec<(u32, String)>, u32)> = Mutex::new((Vec::new(), 0));
 /// Avisos por mostrar. Van aquí y no dentro del mensaje: cualquier programa puede mandar uno falso.
@@ -203,6 +205,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }),
         WM_DEVICECHANGE | WM_DISPLAYCHANGE | WM_POWERBROADCAST => {
+            // PBT_APMRESUMESUSPEND y PBT_APMRESUMEAUTOMATIC.
+            if msg == WM_POWERBROADCAST && matches!(wp.0, 7 | 18) {
+                WOKE.store(true, Ordering::Relaxed);
+            }
             TRAY.with_borrow(|t| {
                 if let Some(t) = t {
                     let _ = t.changed.send(());
@@ -316,6 +322,11 @@ pub fn show() {
 }
 
 /// Mientras abre y acomoda programas, el ícono lo dice.
+/// Si la PC despertó desde la última vez que se preguntó.
+pub fn woke() -> bool {
+    WOKE.swap(false, Ordering::Relaxed)
+}
+
 pub fn set_busy(busy: bool) {
     if BUSY.swap(busy, Ordering::Relaxed) != busy {
         refresh_tip();

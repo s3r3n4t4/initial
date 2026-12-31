@@ -112,6 +112,20 @@ pub fn adopt_past(cfg: &mut Config, devices: &[Device]) {
     }
 }
 
+/// Deja cada modo una vez, del más grande al más chico y de la frecuencia más alta a la más baja.
+pub fn tidy_modes(mut all: Vec<Screen>) -> Vec<Screen> {
+    all.sort_by_key(|m| (std::cmp::Reverse(u64::from(m.w) * u64::from(m.h)), std::cmp::Reverse(m.w), std::cmp::Reverse(m.hz)));
+    all.dedup();
+    all
+}
+
+/// Lo que el monitor acepta para llegar a `want`: el mismo tamaño, con la frecuencia más cercana.
+/// Con otro cable o en otra entrada puede no ofrecer la misma. Si no ofrece ese tamaño, nada.
+pub fn nearest(modes: &[Screen], want: Screen) -> Option<Screen> {
+    let same = modes.iter().filter(|m| (m.w, m.h) == (want.w, want.h));
+    same.min_by_key(|m| m.hz.abs_diff(want.hz)).map(|m| Screen { turn: want.turn, ..*m })
+}
+
 /// Quita un accesorio de la app.
 pub fn forget(cfg: &mut Config, key: &str) {
     if let Some(l) = cfg.devices.get(key).and_then(|s| List::of(s.kind)) {
@@ -789,6 +803,20 @@ mod tests {
 #[cfg(test)]
 mod review_tests {
     use super::*;
+
+    #[test]
+    fn a_monitor_offers_each_mode_once_and_the_biggest_first() {
+        let m = |w, h, hz| Screen { w, h, hz, turn: 0 };
+        let modes = tidy_modes(vec![m(1920, 1080, 60), m(3840, 2160, 60), m(3840, 2160, 240), m(1920, 1080, 60), m(2560, 1440, 120)]);
+        assert_eq!(modes, vec![m(3840, 2160, 240), m(3840, 2160, 60), m(2560, 1440, 120), m(1920, 1080, 60)]);
+        // Lo fijado se respeta con su giro; con otro cable puede tocar otra frecuencia.
+        let tall = Screen { turn: 1, ..m(3840, 2160, 240) };
+        assert_eq!(nearest(&modes, tall), Some(tall));
+        assert_eq!(nearest(&modes, Screen { hz: 200, ..tall }), Some(tall));
+        assert_eq!(nearest(&modes, m(2560, 1440, 60)), Some(m(2560, 1440, 120)));
+        // Un tamaño que no ofrece no se cambia por otro.
+        assert_eq!(nearest(&modes, m(5120, 1440, 240)), None);
+    }
 
     fn dev(key: &str, kind: Kind, conn: Conn) -> Device {
         Device {

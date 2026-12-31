@@ -255,6 +255,12 @@ impl App {
                 self.engine.edit(|c| c.mic_block = false);
             }
         }
+        if let Some(size) = s.stand_in.as_ref().filter(|_| self.page == Page::Displays) {
+            band(ui, SURFACE, 20.0, |ui| {
+                text(ui, t!("Windows no reconoció un monitor"), W::Semi, 17.0, INK);
+                muted(ui, t!("Tu tarjeta de video puso una pantalla temporal de {0} porque no pudo leer los datos del monitor. Apágalo y enciéndelo, o presiona Windows + Ctrl + Shift + B. Cuando vuelva, Initial le pone lo que tenga fijado.", size));
+            });
+        }
         if self.updated {
             band(ui, SURFACE, 20.0, |ui| {
                 text(ui, t!("Listo: ya tienes Initial {0}", env!("CARGO_PKG_VERSION")), W::Semi, 17.0, INK);
@@ -448,6 +454,7 @@ impl App {
                         Page::Settings => self.settings(ui, s),
                     }
                     self.setup_dialogs(ui, s);
+                    self.screen_dialog(ui, s);
                     // Si la sección termina en una franja gris, el gris sigue hasta el borde de la ventana.
                     let gray = match self.page {
                         Page::Watch => true,

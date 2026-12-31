@@ -48,6 +48,11 @@ fn parse(bytes: &[u8]) -> Option<Config> {
             (m.speed, m.scroll) = (m.speed.clamp(1, 20), m.scroll.clamp(1, 100));
         }
     }
+    // Una pantalla de respaldo que una versión anterior guardó como monitor.
+    let fake: Vec<String> = c.devices.iter().filter(|(_, s)| s.kind == crate::model::Kind::Display && crate::model::stand_in(&s.name)).map(|(k, _)| k.clone()).collect();
+    for k in &fake {
+        crate::logic::forget(&mut c, k);
+    }
     c.tidy_gear();
     Some(c)
 }
@@ -239,6 +244,30 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("initial-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         Store::new(dir).unwrap()
+    }
+
+    #[test]
+    fn a_stand_in_saved_as_a_monitor_is_dropped() {
+        use crate::model::{Conn, Device, Kind, Saved};
+        let screen = |name: &str| Device {
+            key: format!("disp:0000ffff:{}", name.to_lowercase()),
+            sys_id: name.into(),
+            name: name.into(),
+            kind: Kind::Display,
+            conn: Conn::DisplayPort,
+            detail: String::new(),
+            battery: None,
+            driver: None,
+            hw_ids: vec![],
+        };
+        let mut c = Config::default();
+        for d in [screen("Odyssey G80SD"), screen("NV-Failsafe")] {
+            c.display.push(d.key.clone());
+            c.devices.insert(d.key.clone(), Saved::new(&d));
+        }
+        let c = parse(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(c.display, vec!["disp:0000ffff:odyssey g80sd"]);
+        assert_eq!(c.devices.len(), 1);
     }
 
     #[test]

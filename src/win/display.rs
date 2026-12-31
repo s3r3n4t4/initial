@@ -7,7 +7,8 @@ use crate::model::*;
 use std::collections::HashMap;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+use windows::Win32::Graphics::Gdi::*;
+use windows::core::PCWSTR;
 use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 
 pub struct Screens {
@@ -16,6 +17,12 @@ pub struct Screens {
     pub primary: Option<String>,
     /// Esquina de cada monitor en el escritorio, por su `sys_id`.
     pub at: HashMap<String, (i32, i32)>,
+    /// Cómo se ve cada monitor ahora, por su `sys_id`.
+    pub now: HashMap<String, Screen>,
+    /// Lo que cada monitor acepta, por su `sys_id`.
+    pub modes: HashMap<String, Vec<Screen>>,
+    /// Una pantalla de respaldo de la tarjeta de video, con su tamaño: no es un monitor de verdad.
+    pub stand_in: Option<String>,
 }
 
 fn query() -> Option<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>)> {
@@ -42,6 +49,64 @@ fn target(p: &DISPLAYCONFIG_PATH_INFO) -> Option<DISPLAYCONFIG_TARGET_DEVICE_NAM
     t.header.adapterId = p.targetInfo.adapterId;
     t.header.id = p.targetInfo.id;
     (unsafe { DisplayConfigGetDeviceInfo(&mut t.header) } == 0).then_some(t)
+}
+
+/// `\\.\DISPLAY2`: el nombre con el que Windows cambia el modo de esa salida.
+fn gdi_name(p: &DISPLAYCONFIG_PATH_INFO) -> Option<[u16; 32]> {
+    let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+    s.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+    s.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+    s.header.adapterId = p.sourceInfo.adapterId;
+    s.header.id = p.sourceInfo.id;
+    (unsafe { DisplayConfigGetDeviceInfo(&mut s.header) } == 0).then_some(s.viewGdiDeviceName)
+}
+
+fn blank() -> DEVMODEW {
+    DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() }
+}
+
+/// De lo que dice Windows al tamaño del panel sin girar.
+fn screen_of(m: &DEVMODEW) -> Screen {
+    let turn = if m.dmFields.contains(DM_DISPLAYORIENTATION) { unsafe { m.Anonymous1.Anonymous2.dmDisplayOrientation.0 as u8 % 4 } } else { 0 };
+    let (w, h) = if turn % 2 == 1 { (m.dmPelsHeight, m.dmPelsWidth) } else { (m.dmPelsWidth, m.dmPelsHeight) };
+    Screen { w, h, hz: m.dmDisplayFrequency, turn }
+}
+
+fn current(gdi: &[u16; 32]) -> Option<Screen> {
+    let mut m = blank();
+    unsafe { EnumDisplaySettingsExW(PCWSTR(gdi.as_ptr()), ENUM_CURRENT_SETTINGS, &mut m, ENUM_DISPLAY_SETTINGS_FLAGS(0)) }.as_bool().then(|| screen_of(&m))
+}
+
+/// Los modos que acepta, sin repetir y del más grande al más chico. El giro se elige aparte.
+fn modes_of(gdi: &[u16; 32]) -> Vec<Screen> {
+    let mut all = vec![];
+    for i in 0.. {
+        let mut m = blank();
+        if !unsafe { EnumDisplaySettingsExW(PCWSTR(gdi.as_ptr()), ENUM_DISPLAY_SETTINGS_MODE(i), &mut m, ENUM_DISPLAY_SETTINGS_FLAGS(0)) }.as_bool() {
+            break;
+        }
+        // Menos colores o entrelazado no se ofrecen: nadie los elige a propósito.
+        if m.dmBitsPerPel == 32 && unsafe { m.Anonymous2.dmDisplayFlags } == 0 {
+            all.push(Screen { turn: 0, ..screen_of(&m) });
+        }
+    }
+    logic::tidy_modes(all)
+}
+
+/// Pone un monitor en ese modo y lo deja guardado en Windows. Con `only_check`, solo pregunta si lo acepta.
+pub fn set_mode(sys_id: &str, to: Screen, only_check: bool) -> Result<(), i32> {
+    let (paths, _) = query().ok_or(-1)?;
+    let gdi = paths.iter().find(|p| target(p).is_some_and(|t| from_wide(&t.monitorDevicePath) == sys_id)).and_then(gdi_name).ok_or(-1)?;
+    let mut m = blank();
+    let (w, h) = to.seen();
+    (m.dmPelsWidth, m.dmPelsHeight, m.dmDisplayFrequency) = (w, h, to.hz);
+    m.Anonymous1.Anonymous2.dmDisplayOrientation = DEVMODE_DISPLAY_ORIENTATION(u32::from(to.turn % 4));
+    m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION;
+    let flags = if only_check { CDS_TEST } else { CDS_UPDATEREGISTRY };
+    match unsafe { ChangeDisplaySettingsExW(PCWSTR(gdi.as_ptr()), Some(&m), None, flags, None) } {
+        DISP_CHANGE_SUCCESSFUL => Ok(()),
+        e => Err(e.0),
+    }
 }
 
 fn source_index(p: &DISPLAYCONFIG_PATH_INFO) -> Option<usize> {
@@ -71,7 +136,16 @@ fn instance(path: &str) -> String {
 }
 
 pub fn screens() -> Screens {
-    let mut out = Screens { devices: vec![], primary: None, at: HashMap::new() };
+    read(true)
+}
+
+/// `sys_id` de la pantalla principal, sin leer lo demás.
+pub fn primary() -> Option<String> {
+    read(false).primary
+}
+
+fn read(with_modes: bool) -> Screens {
+    let mut out = Screens { devices: vec![], primary: None, at: HashMap::new(), now: HashMap::new(), modes: HashMap::new(), stand_in: None };
     let Some((paths, modes)) = query() else { return out };
     for p in &paths {
         let Some(t) = target(p) else { continue };
@@ -95,9 +169,20 @@ pub fn screens() -> Screens {
             let hz = if r.Denominator > 0 { (f64::from(r.Numerator) / f64::from(r.Denominator)).round() as u32 } else { 0 };
             out.at.insert(path.clone(), (s.position.x, s.position.y));
             detail = format!("{} × {}, {hz} Hz", s.width, s.height);
-            if s.position.x == 0 && s.position.y == 0 && out.primary.is_none() {
+            if s.position.x == 0 && s.position.y == 0 && out.primary.is_none() && !stand_in(&name) {
                 out.primary = Some(path.clone());
             }
+        }
+        // Una pantalla de respaldo no es un accesorio ni puede ser la principal de las listas.
+        if stand_in(&name) {
+            out.stand_in = Some(detail.split(',').next().unwrap_or_default().to_string());
+            continue;
+        }
+        if with_modes && let Some(g) = gdi_name(p) {
+            if let Some(now) = current(&g) {
+                out.now.insert(path.clone(), now);
+            }
+            out.modes.insert(path.clone(), modes_of(&g));
         }
         out.devices.push(Device {
             key: format!("disp:{:04x}{:04x}:{}", t.edidManufactureId, t.edidProductCodeId, fixed.to_lowercase()),

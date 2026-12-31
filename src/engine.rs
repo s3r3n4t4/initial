@@ -19,6 +19,8 @@ const SETTLE_MAX: Duration = Duration::from_secs(4);
 /// Tras una conexión, un cambio de dispositivo lo hizo Windows y no el usuario.
 const GRACE: Duration = Duration::from_secs(6);
 const TICK: Duration = Duration::from_secs(3);
+/// Lo que se espera a que digan que un cambio de pantalla se ve bien, como hace Windows.
+pub const KEEP: Duration = Duration::from_secs(15);
 const RESCAN: Duration = Duration::from_secs(60);
 const UPDATES_EVERY: Duration = Duration::from_secs(6 * 3600);
 
@@ -32,6 +34,10 @@ pub enum Cmd {
     SoundDone(String, SoundTest),
     /// Usar este dispositivo sin tocar la lista.
     UseNow(String),
+    /// Cambia ahora la resolución, la frecuencia o el giro de un monitor y lo deja fijado en el setup activo.
+    Screen(String, Screen),
+    /// La respuesta a si el cambio se ve bien: conservarlo o regresar a como estaba.
+    KeepScreen(bool),
     SearchUpdates { online: bool },
     UpdatesDone(Result<Vec<DriverUpdate>, String>),
     /// Reconocer un teclado o mouse por su aparato físico.
@@ -108,6 +114,16 @@ pub enum SoundTest {
     Failed,
 }
 
+/// Un cambio de pantalla que espera a que alguien diga que se ve bien. Sin respuesta, se regresa solo.
+#[derive(Clone)]
+pub struct ScreenCheck {
+    pub key: String,
+    pub until: Instant,
+    back: Screen,
+    /// Lo que el setup tenía fijado antes.
+    saved: Option<Screen>,
+}
+
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub config: Config,
@@ -134,6 +150,13 @@ pub struct Snapshot {
     /// El motor falló y ya no aplica ni vigila nada.
     pub stopped: bool,
     pub monitors: Vec<Monitor>,
+    /// Cómo se ve ahora cada monitor conectado, por su clave.
+    pub screens: BTreeMap<String, Screen>,
+    /// Lo que acepta cada monitor conectado.
+    pub modes: BTreeMap<String, Arc<Vec<Screen>>>,
+    /// La tarjeta de video puso una pantalla de respaldo, de este tamaño, porque no reconoció un monitor.
+    pub stand_in: Option<String>,
+    pub screen_check: Option<ScreenCheck>,
     /// `None` hasta que se leen.
     pub installed: Option<Arc<Vec<Installed>>>,
     /// Cómo va cada programa desde la última vez que se acomodaron.
@@ -340,7 +363,7 @@ impl Engine {
         loop {
             let now = Instant::now();
             let mut until = last_tick + TICK;
-            for t in due.iter().chain(self.volume_again.iter().map(|v| &v.0)) {
+            for t in due.iter().chain(self.volume_again.iter().map(|v| &v.0)).chain(self.snap.screen_check.as_ref().map(|c| &c.until)) {
                 until = until.min(*t);
             }
             match rx.recv_timeout(until.saturating_duration_since(now)) {
@@ -372,6 +395,11 @@ impl Engine {
             self.volume_again.retain(|v| v.0 > now);
             for k in ready {
                 self.apply_volume(&k);
+            }
+            // Nadie dijo que el cambio de pantalla se ve bien: puede que no se vea nada.
+            if self.snap.screen_check.as_ref().is_some_and(|c| c.until <= now) {
+                self.keep_screen(false);
+                self.publish();
             }
             // Con una conexión en curso, la revisión de rutina espera a que termine.
             if due.map_or(now - last_scan >= RESCAN, |d| d <= now) {
@@ -493,11 +521,17 @@ impl Engine {
             }
         }
         self.snap.current[2] = screens.primary;
+        if screens.stand_in.is_some() && self.snap.stand_in.is_none() {
+            shell::notice(t!("Windows no reconoció un monitor"), t!("Está usando una pantalla temporal. Apaga y enciende ese monitor."));
+        }
+        self.snap.stand_in = screens.stand_in;
         all.extend(screens.devices);
         all.extend(pnp::mice(&bt));
         all.extend(pnp::keyboards(&bt));
         all.extend(pnp::webcams());
         logic::dedupe_keys(&mut all);
+        self.snap.screens = all.iter().filter_map(|d| Some((d.key.clone(), *screens.now.get(&d.sys_id)?))).collect();
+        self.snap.modes = all.iter().filter_map(|d| Some((d.key.clone(), Arc::new(screens.modes.get(&d.sys_id)?.clone())))).collect();
         for d in all.iter_mut() {
             if let Some((_, n)) = d.key.rsplit_once('#') {
                 d.name = format!("{} ({n})", d.name);
@@ -510,7 +544,7 @@ impl Engine {
         let key = |id: Option<String>| id.and_then(|i| self.snap.devices.iter().find(|d| d.sys_id == i)).map(|d| d.key.clone());
         let out = self.audio.as_ref().and_then(|a| a.default_id(false, false));
         let inp = self.audio.as_ref().and_then(|a| a.default_id(true, false));
-        self.snap.current = [key(out), key(inp), key(display::screens().primary)];
+        self.snap.current = [key(out), key(inp), key(display::primary())];
     }
 
     /// Mantiene en silencio todos los micrófonos, o les regresa el sonido a los que silenció la app.
@@ -595,6 +629,12 @@ impl Engine {
         self.new_audio.extend(f.added);
         self.log(news.into_iter().chain(f.events).collect());
 
+        // El monitor que esperaba respuesta ya no está: no hay a qué regresar.
+        if self.snap.screen_check.as_ref().is_some_and(|c| !self.active.contains(&c.key)) {
+            self.snap.screen_check = None;
+        }
+        // Al despertar, un monitor puede volver con otra resolución o girado.
+        let woke = shell::woke();
         if applying {
             for k in &fresh {
                 self.apply_volume(k);
@@ -602,8 +642,72 @@ impl Engine {
                     self.volume_again.push((Instant::now() + Duration::from_millis(2500), k.clone()));
                 }
             }
+            let screens: Vec<String> = self.snap.screens.keys().filter(|k| woke || fresh.contains(*k)).cloned().collect();
+            for k in screens {
+                self.apply_screen(&k);
+            }
         }
         self.apply();
+    }
+
+    /// Pone un monitor como lo fijó el setup, si Windows lo tiene de otra forma.
+    fn apply_screen(&mut self, key: &str) {
+        let Some(want) = self.cfg.devices.get(key).and_then(|s| s.screen) else { return };
+        let (Some(d), Some(now)) = (self.snap.device(key), self.snap.screens.get(key).copied()) else { return };
+        // Un cambio hecho a mano que espera respuesta no se pisa.
+        if self.snap.screen_check.is_some() {
+            return;
+        }
+        let Some(to) = self.snap.modes.get(key).and_then(|m| logic::nearest(m, want)).filter(|to| *to != now) else { return };
+        let sys = d.sys_id.clone();
+        match display::set_mode(&sys, to, true).and_then(|()| display::set_mode(&sys, to, false)) {
+            Ok(()) => {
+                self.snap.screens.insert(key.to_string(), to);
+            }
+            Err(e) => self.snap.problem = Some(t!("{0} no aceptó {1}: código {2}", self.cfg.title(key), to.size(), e)),
+        }
+    }
+
+    /// Cambia un monitor ahora, lo deja fijado en el setup y espera a que digan que se ve bien.
+    fn set_screen(&mut self, key: &str, to: Screen) {
+        let (Some(d), Some(now)) = (self.snap.device(key), self.snap.screens.get(key).copied()) else { return };
+        let saved = self.cfg.devices.get(key).and_then(|s| s.screen);
+        if to != now {
+            let sys = d.sys_id.clone();
+            if let Err(e) = display::set_mode(&sys, to, true).and_then(|()| display::set_mode(&sys, to, false)) {
+                self.snap.problem = Some(t!("{0} no aceptó {1}: código {2}", self.cfg.title(key), to.size(), e));
+                return;
+            }
+            self.snap.screens.insert(key.to_string(), to);
+            // Si ya había uno esperando, se regresa al más antiguo: es el último que se vio bien.
+            let (back, saved) = self.snap.screen_check.take().filter(|c| c.key == key).map_or((now, saved), |c| (c.back, c.saved));
+            self.snap.screen_check = Some(ScreenCheck { key: key.to_string(), until: Instant::now() + KEEP, back, saved });
+        }
+        if let Some(s) = self.cfg.devices.get_mut(key) {
+            s.screen = Some(to);
+        }
+        self.save();
+    }
+
+    /// Conserva el cambio de pantalla, o lo regresa a como estaba antes.
+    fn keep_screen(&mut self, keep: bool) {
+        let Some(c) = self.snap.screen_check.take() else { return };
+        if keep {
+            return;
+        }
+        if let Some(d) = self.snap.device(&c.key) {
+            let sys = d.sys_id.clone();
+            match display::set_mode(&sys, c.back, false) {
+                Ok(()) => {
+                    self.snap.screens.insert(c.key.clone(), c.back);
+                }
+                Err(e) => self.snap.problem = Some(t!("{0} no aceptó {1}: código {2}", self.cfg.title(&c.key), c.back.size(), e)),
+            }
+        }
+        if let Some(s) = self.cfg.devices.get_mut(&c.key) {
+            s.screen = c.saved;
+        }
+        self.save();
     }
 
     fn apply_volume(&mut self, key: &str) {
@@ -903,6 +1007,7 @@ impl Engine {
         if self.cfg.auto && !self.on_hold() {
             for k in self.active.clone() {
                 self.apply_volume(&k);
+                self.apply_screen(&k);
             }
         }
         self.apply();
@@ -1044,6 +1149,8 @@ impl Engine {
                 });
             }
             Cmd::SoundDone(k, end) => self.snap.sound = Some((k, end)),
+            Cmd::Screen(k, to) => self.set_screen(&k, to),
+            Cmd::KeepScreen(keep) => self.keep_screen(keep),
             Cmd::UseNow(k) => {
                 let kind = self.snap.device(&k).and_then(|d| List::of(d.kind));
                 let i = match kind {

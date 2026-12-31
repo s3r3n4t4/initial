@@ -53,6 +53,14 @@ Son lo primero en Configuración:
 
 Si uno no está activo, un aviso arriba de sus secciones lo dice y te lleva a Configuración. Cámaras, Monitoreo y Drivers siguen mostrando su información.
 
+## Resolución y orientación de un monitor
+
+En Monitores, abre la fila de un monitor conectado: ahí están "Resolución", "Frecuencia" y "Orientación". Al cambiar una, la pantalla cambia de inmediato y la app pregunta si se ve bien; si no respondes en 15 segundos, regresa sola a como estaba.
+
+Lo que cambias queda fijado en el setup: Initial lo vuelve a poner al conectar ese monitor, al despertar la PC y al activar el setup. "Fijar como está" fija lo que ya tiene sin cambiar nada, y "Dejar de fijar" lo suelta.
+
+Si al despertar la PC un monitor aparece con poca resolución o girado, puede ser que la tarjeta de video no lo reconoció y puso una pantalla temporal. Initial lo avisa. Apaga y enciende ese monitor, o presiona Windows + Ctrl + Shift + B; cuando vuelva, Initial le pone lo que tenga fijado.
+
 ## Dispositivos anteriores
 
 La primera vez que abre, la app agrega a cada lista los accesorios que Windows recuerda y que no están conectados, con la fecha en que los usaste por última vez. Van al final, o antes del audio integrado de una laptop. No agrega los que Windows guarda sin nombre propio, como "HID Keyboard Device".

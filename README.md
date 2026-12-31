@@ -28,6 +28,10 @@ Soporte: [@salazarparis en X](https://x.com/salazarparis).
 
 ![Bocinas y audífonos: 13 salidas de audio en orden de prioridad, con los audífonos Arctis Nova Pro Wireless en uso](assets/capturas/bocinas-y-audifonos.png)
 
+**Monitores:** cambias la resolución, la frecuencia y la orientación, y quedan fijadas para que vuelvan igual al despertar la PC.
+
+![Monitores: la fila del Odyssey G80SD abierta, con sus listas de Resolución, Frecuencia y Orientación y el botón para fijarlas](assets/capturas/monitores.png)
+
 ## Cómo empezar
 
 1. Descarga `Initial.exe` con el botón de arriba.
@@ -47,6 +51,12 @@ Para confirmar que es el archivo original, compara su huella SHA-256 con la de `
 Está probada en Windows 11. En Windows 10 debería funcionar, pero todavía no la hemos comprobado: si la usas ahí, cuéntanos en [X](https://x.com/salazarparis). No funciona en Windows 7, 8 ni de 32 bits.
 
 ## Versiones
+
+### 1.2.0
+
+- **Resolución, frecuencia y orientación:** en Monitores, la fila de cada monitor conectado deja cambiarlas. Al cambiar algo pregunta si se ve bien y, si no respondes en 15 segundos, regresa solo a como estaba.
+- **Tu monitor vuelve como lo dejaste:** lo que cambias queda fijado en el setup, e Initial lo vuelve a poner al conectar el monitor, al despertar la PC y al activar el setup. "Fijar como está" guarda lo de ahora sin cambiar nada.
+- **Pantalla temporal al despertar:** si la tarjeta de video no reconoce un monitor y pone su pantalla de respaldo ("NV-Failsafe", de NVIDIA), Initial ya no la agrega a tu lista: te avisa y te dice qué hacer.
 
 ### 1.1.0
 
